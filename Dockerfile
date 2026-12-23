@@ -40,6 +40,7 @@ ARG MODEL_REPO=Qwen/Qwen3-VL-8B-Instruct-GGUF
 ARG MODEL_REVISION=f982a07559d4a2f6c8744d840bf6fccab30eea96
 ARG SECONV_TAG=v5.5.0
 ARG SECONV_ASSET=SeConv-Linux-x64.tar.gz
+ARG RAPIDOCR_MODEL_TAG=v3.10.0
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -83,6 +84,7 @@ RUN mkdir -p \
         /app/tools/models/qwen3-vl-8b \
         /app/tools/seconv \
         /app/tools/ocr-db \
+        /app/tools/rapidocr-models \
         /input /output /state \
     && curl -fsSL \
         "https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}/Qwen3VL-8B-Instruct-Q8_0.gguf" \
@@ -101,6 +103,9 @@ RUN mkdir -p \
     && curl -fsSL \
         "https://raw.githubusercontent.com/SubtitleEdit/subtitleedit/${SECONV_TAG}/Ocr/Latin.nocr" \
         -o /app/tools/ocr-db/Latin.nocr \
+    && curl -fsSL \
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/${RAPIDOCR_MODEL_TAG}/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx" \
+        -o /app/tools/rapidocr-models/PP-OCRv6_rec_medium.onnx \
     && chmod +x /app/tools/llama.cpp/llama-server /app/tools/seconv/seconv
 
 VOLUME ["/state"]

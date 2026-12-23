@@ -89,6 +89,11 @@ class Config:
             "LATIN_DB", PROJECT_ROOT / "tools/ocr-db/Latin.db"
         )
     )
+    rapidocr_dir: Path = field(
+        default_factory=lambda: _env_path(
+            "RAPIDOCR_DIR", PROJECT_ROOT / "tools/rapidocr-models"
+        )
+    )
     pgsrip_bin: Path = field(default_factory=_default_pgsrip)
     prompt_file: Path = field(
         default_factory=lambda: _env_path("PROMPT_FILE", DEFAULT_PROMPT_FILE)

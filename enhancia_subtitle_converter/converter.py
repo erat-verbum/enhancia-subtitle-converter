@@ -876,6 +876,9 @@ def _rapidocr_cues(idx_path: str, sub_path: str, work_dir: str, config: Config):
             "rapidocr",
             "--rapidocr-model",
             "medium",
+            "--rapidocr-dir",
+            str(config.rapidocr_dir),
+            "--no-rapidocr-download",
         ]
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:

@@ -186,6 +186,8 @@ distribution channels, with versions pinned so a build can be repeated.
     `ggml-org/llama.cpp` repository.
   - `seconv` and OCR data (`Latin.db`, `Latin.nocr`) from the official Subtitle Edit
     release/repository at a pinned version/commit.
+  - The RapidOCR `PP-OCRv6_rec_medium.onnx` recognizer from the official RapidOCR
+    release at a pinned tag.
 - **Pinning.** Pin Python package versions, the base image version, and upstream repository
   tags/commits; OS packages come from the base image's official repositories. Never use `latest` or
   floating branches. No SHA-256 manifests, personal artifact mirrors or manual checksum checks are

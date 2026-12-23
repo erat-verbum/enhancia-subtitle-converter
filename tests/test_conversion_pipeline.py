@@ -312,6 +312,40 @@ class MuxMovieTests(unittest.TestCase):
                     raise RuntimeError("job failed")
         self.assertTrue(processes[0].terminated)
 
+    def test_rapidocr_uses_baked_model_directory_and_disables_downloads(self):
+        pgsrip = self.root / "pgsrip"
+        pgsrip.write_text("#!/bin/sh\n", encoding="utf-8")
+        config = dataclasses.replace(
+            self.config,
+            pgsrip_bin=pgsrip,
+            rapidocr_dir=self.root / "rapidocr-models",
+        )
+        work = self.root / "work"
+        work.mkdir()
+        idx = work / "track.idx"
+        sub = work / "track.sub"
+        idx.write_bytes(b"idx")
+        sub.write_bytes(b"sub")
+        captured = {}
+
+        def fake_run(cmd, capture_output, text):
+            captured["cmd"] = cmd
+            out_dir = Path(cmd[cmd.index("rip") + 1]).parent
+            (out_dir / "track.srt").write_text(
+                "1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8"
+            )
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(converter.subprocess, "run", side_effect=fake_run):
+            got = converter._rapidocr_cues(str(idx), str(sub), str(work), config)
+        self.assertEqual(got, {1000: ["Hello"]})
+        cmd = captured["cmd"]
+        self.assertIn("--rapidocr-dir", cmd)
+        self.assertEqual(
+            cmd[cmd.index("--rapidocr-dir") + 1], str(config.rapidocr_dir)
+        )
+        self.assertIn("--no-rapidocr-download", cmd)
+
     def test_publish_srt_dir_refuses_existing_directory(self):
         work = self.root / "work"
         work.mkdir()

@@ -63,7 +63,8 @@ product contract. This file explains the repository and how to change it safely.
 | Legacy benchmarks | `scripts/experiments/` (not shipped in the image) |
 
 Runtime tools during local development are expected under ignored `tools/` (`tools/venv`,
-`tools/models/qwen3-vl-8b`, `tools/llama.cpp`, `tools/seconv`, `tools/ocr-db`). Never commit
+`tools/models/qwen3-vl-8b`, `tools/llama.cpp`, `tools/seconv`, `tools/ocr-db`,
+`tools/rapidocr-models`). Never commit
 `tools/`, `out/`, `work/`, or `data/`; the Docker build downloads/builds pinned artifacts instead.
 
 ## Commands
