@@ -86,10 +86,8 @@ variables:
 | `NOCR_DB`, `LATIN_DB`, `RAPIDOCR_DIR` | OCR data/model paths under `tools/` |
 | `PROMPT_FILE`, `MKVMERGE_BIN`, `MKVEXTRACT_BIN` | package prompt, `mkvmerge`, `mkvextract` |
 
-`docker build` accepts `--build-arg LLAMA_BUILD_JOBS=1` (or `2`) to cap CUDA compile parallelism and
-RAM use, and `--build-arg LLAMA_CUDA_ARCHITECTURES=89-real` to target a specific GPU architecture.
-The default builds `75-virtual;80-virtual;86-real;89-real;90-virtual` without requiring a GPU at
-build time.
+The image downloads the official prebuilt `llama.cpp` CUDA binary for the pinned release tag and
+matching CUDA runtime series, so `docker build` does not compile `llama.cpp`.
 
 ## Development
 
@@ -135,7 +133,7 @@ enhancia_subtitle_converter/
   store.py        SQLite WAL job store, workspace/checkpoint paths
   text_cleanup.py cleanup, formatting and validation stages
 tests/            unittest suites and regression fixtures
-Dockerfile        CUDA llama.cpp build + production runtime image
+Dockerfile        Runtime image with prebuilt llama.cpp + pinned assets
 .github/workflows/  CI tests/build and release image publishing to GHCR
 ```
 
@@ -145,8 +143,8 @@ MIT
 
 ## Build and releases
 
-`Dockerfile` builds `llama.cpp` from a pinned upstream tag and downloads the pinned Qwen GGUF,
-`seconv` release and OCR data directly from their official upstreams. CI runs tests and a
-non-pushing Docker build on pull requests and pushes. Publishing a GitHub Release runs tests and
-pushes `ghcr.io/<owner>/enhancia-subtitle-converter:<release-tag>` (plus `latest` for stable
-releases).
+`Dockerfile` downloads the official prebuilt `llama.cpp` CUDA release binary for a pinned tag plus
+the pinned Qwen GGUF, `seconv` release and OCR data directly from their official upstreams. CI runs
+tests and a non-pushing Docker build on pull requests and pushes. Publishing a GitHub Release runs
+tests and pushes `ghcr.io/<owner>/enhancia-subtitle-converter:<release-tag>` (plus `latest` for
+stable releases).

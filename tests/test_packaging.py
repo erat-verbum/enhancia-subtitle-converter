@@ -28,19 +28,26 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("opencv-python", names)
         self.assertIn("setuptools", names)
 
-    def test_dockerfile_pins_portable_cuda_build_and_headless_install(self):
+    def test_dockerfile_uses_prebuilt_llama_binary_and_headless_install(self):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--no-deps -r /tmp/requirements.txt", dockerfile)
         self.assertNotIn("--upgrade pip", dockerfile)
         self.assertNotIn('LD_LIBRARY_PATH="/app/tools/llama.cpp"', dockerfile)
         self.assertIn("libfontconfig1", dockerfile)
-        self.assertIn("-DGGML_NATIVE=OFF", dockerfile)
-        self.assertIn('-DCMAKE_CUDA_ARCHITECTURES="${LLAMA_CUDA_ARCHITECTURES}"', dockerfile)
-        self.assertIn("-Wl,-rpath-link,/usr/local/cuda/compat", dockerfile)
+        self.assertIn("libgomp1", dockerfile)
+        self.assertIn("FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION}", dockerfile)
+        self.assertNotIn("AS llama-builder", dockerfile)
+        self.assertNotIn("cmake --build", dockerfile)
+        self.assertNotIn("git clone", dockerfile)
         self.assertIn("/etc/ld.so.conf.d/llama.conf", dockerfile)
         self.assertIn("ldconfig", dockerfile)
         self.assertIn("ctypes.CDLL", dockerfile)
         self.assertRegex(dockerfile, r"ARG LLAMA_CPP_TAG=[0-9A-Za-z._-]+")
+        self.assertRegex(dockerfile, r"ARG LLAMA_CUDA_SERIES=[0-9.]+")
+        self.assertIn(
+            "llama-${LLAMA_CPP_TAG}-bin-ubuntu-cuda-${LLAMA_CUDA_SERIES}-x64.tar.gz",
+            dockerfile,
+        )
         self.assertRegex(dockerfile, r"ARG MODEL_REVISION=[0-9a-f]{40}")
         self.assertRegex(dockerfile, r"ARG SECONV_TAG=v\d+\.\d+\.\d+")
         self.assertRegex(dockerfile, r"ARG RAPIDOCR_MODEL_TAG=v\d+\.\d+\.\d+")

@@ -178,12 +178,12 @@ distribution channels, with versions pinned so a build can be repeated.
 - **Official package managers.** Use an official base image (for example NVIDIA CUDA on Ubuntu),
   install OS tools including `mkvtoolnix` with `apt`, and install Python dependencies from PyPI with
   `pip` from a pinned requirements file. No manual checksum files are needed.
-- **Upstream distributions.** Three runtime inputs are not in OS or Python package managers and come
+- **Upstream distributions.** Runtime inputs that are not in OS or Python package managers come
   directly from their official projects:
   - Qwen3-VL-8B Q8 GGUF + mmproj from the official Qwen Hugging Face repository at a pinned
     revision/commit.
-  - `llama.cpp` built during the image build from source at a pinned commit/tag of the official
-    `ggml-org/llama.cpp` repository.
+  - The prebuilt `llama.cpp` CUDA release binary from the official `ggml-org/llama.cpp` repository
+    at a pinned release tag and matching CUDA runtime series.
   - `seconv` and OCR data (`Latin.db`, `Latin.nocr`) from the official Subtitle Edit
     release/repository at a pinned version/commit.
   - The RapidOCR `PP-OCRv6_rec_medium.onnx` recognizer from the official RapidOCR

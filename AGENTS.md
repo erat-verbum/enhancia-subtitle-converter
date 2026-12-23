@@ -64,7 +64,7 @@ product contract. This file explains the repository and how to change it safely.
 Runtime tools during local development are expected under ignored `tools/` (`tools/venv`,
 `tools/models/qwen3-vl-8b`, `tools/llama.cpp`, `tools/seconv`, `tools/ocr-db`,
 `tools/rapidocr-models`). Never commit
-`tools/`, `out/`, `work/`, or `data/`; the Docker build downloads/builds pinned artifacts instead.
+`tools/`, `out/`, `work/`, or `data/`; the Docker build downloads pinned artifacts instead.
 
 ## Commands
 
