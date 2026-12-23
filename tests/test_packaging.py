@@ -55,6 +55,33 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("flavor: latest=false", release)
         self.assertIn("github.event.release.prerelease == false", release)
 
+    def test_no_local_developer_paths_in_sources(self):
+        candidates = [
+            ROOT / "Dockerfile",
+            ROOT / "README.md",
+            ROOT / "AGENTS.md",
+            ROOT / "REQUIREMENTS.md",
+            ROOT / "requirements.txt",
+            ROOT / ".dockerignore",
+            ROOT / ".gitignore",
+            ROOT / "tests/fixtures/README.md",
+        ]
+        for directory in ("enhancia_subtitle_converter", "scripts", "tests"):
+            for suffix in ("*.py", "*.yml", "*.yaml"):
+                candidates.extend((ROOT / directory).rglob(suffix))
+        for path in candidates:
+            if (
+                not path.is_file()
+                or "fixtures/" in str(path)
+                or path.resolve() == Path(__file__).resolve()
+            ):
+                continue
+            text = path.read_text(encoding="utf-8")
+            for needle in ("/home/", "/Users/", "C:\\Users\\"):
+                self.assertNotIn(
+                    needle, text, f"developer-specific path {needle!r} in {path}"
+                )
+
     def test_dockerignore_excludes_local_development_assets(self):
         ignored = {
             line.strip()

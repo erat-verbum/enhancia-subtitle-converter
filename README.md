@@ -118,6 +118,7 @@ Test coverage includes:
 - HTTP API and CLI contract (`tests/test_api.py`, `tests/test_cli.py`)
 - resumable cue checkpoints, atomic mux publishing and SRT publishing
   (`tests/test_conversion_pipeline.py`)
+- packaging and container build invariants (`tests/test_packaging.py`)
 
 ## Layout
 

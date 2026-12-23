@@ -80,6 +80,7 @@ tools/venv/bin/python -m unittest discover -s tests -t .
 python3 -m unittest tests.test_worker tests.test_store tests.test_jobspec
 python3 -m unittest tests.test_api tests.test_cli tests.test_conversion_pipeline
 python3 -m unittest tests.test_text_cleanup tests.test_converter tests.test_failure_regressions
+python3 -m unittest tests.test_packaging
 
 # Run the worker locally
 python3 -m enhancia_subtitle_converter serve --host 127.0.0.1 --port 8080
@@ -97,7 +98,7 @@ docker build -t enhancia-subtitle-converter .
 - API tests start a real `ThreadingHTTPServer` on port `0` (`127.0.0.1`) and make HTTP requests
   with `urllib`; they do not mock the HTTP layer.
 - Converter pipeline tests mock OCR/media/model boundaries (`mkvmerge_json`, `_read_vobsub_images`,
-  `_ocr_image`, `_model_server`, `subprocess.run`) and assert checkpoint/publish behavior.
+  `_ocr_image`, `_model_server`, `_run_tool`/`subprocess.run`) and assert checkpoint/publish behavior.
 - Every real conversion failure should become a regression fixture under `tests/fixtures/` with a
   test in `tests/test_failure_regressions.py` (see `tests/fixtures/README.md`). Do not delete or
   loosen existing fixture cases.
