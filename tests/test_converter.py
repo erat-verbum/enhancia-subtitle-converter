@@ -185,6 +185,34 @@ class Tests(unittest.TestCase):
         assert cs._repair_from_consensus(cues, rapid, rapid, "is") == 1
         assert cues[0]["text"] == "Ef þú þarfnast hans ennþá.", cues[0]
 
+    def _assert_bitmap_roundtrip(self, cv2, np, bmp, expected_scale):
+        height, width = bmp.shape
+        self.assertEqual(
+            expected_scale, 2 if max(height, width) * 2 <= 1024 else 1
+        )
+        png = cs._bitmap_to_png(bmp, cv2, np)
+        out = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+        self.assertIsNotNone(out)
+        self.assertEqual(
+            out.shape,
+            (height * expected_scale + 40, width * expected_scale + 40),
+        )
+        self.assertTrue((out[:20, :] == 255).all())
+        self.assertTrue((out[-20:, :] == 255).all())
+        self.assertTrue((out[:, :20] == 255).all())
+        self.assertTrue((out[:, -20:] == 255).all())
+        inner = out[20:-20, 20:-20]
+        self.assertAlmostEqual(float(inner.mean()), float(bmp.mean()), delta=0.01)
+        restored = (
+            cv2.resize(
+                inner, (width, height), interpolation=cv2.INTER_NEAREST
+            )
+            if expected_scale == 2
+            else inner
+        )
+        self.assertTrue(np.array_equal(restored, bmp))
+        return out
+
     def test_bitmap_to_png_does_not_invert_ink(self):
         try:
             import cv2
@@ -194,12 +222,75 @@ class Tests(unittest.TestCase):
         # Bold crop with >50% ink used to trigger a global inversion bug.
         bmp = np.full((24, 120), 255, dtype=np.uint8)
         bmp[4:20, 10:110] = 0
-        png = cs._bitmap_to_png(bmp, cv2, np)
-        img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
-        assert img is not None
-        assert img.shape == (24 * 2 + 40, 120 * 2 + 40), img.shape
+        img = self._assert_bitmap_roundtrip(cv2, np, bmp, expected_scale=2)
         assert img[20 + 8, 20 + 20] == 0, img[20 + 8, 20 + 20]
         assert img[0, 0] == 255, img[0, 0]
+
+    def test_bitmap_to_png_realistic_edge_cases(self):
+        try:
+            import cv2
+            import numpy as np
+        except Exception:  # pragma: no cover - optional media deps outside tools/venv
+            self.skipTest("cv2/numpy media dependencies are not installed")
+
+        def render(width, height, lines):
+            """Render a realistic binary subtitle crop with OpenCV stroke glyphs."""
+            canvas = np.full((height, width), 255, dtype=np.uint8)
+            for i, line in enumerate(lines):
+                cv2.putText(
+                    canvas,
+                    line,
+                    (4, 21 + i * 22),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    0,
+                    1,
+                    cv2.LINE_8,
+                )
+            return np.where(canvas < 128, 0, 255).astype(np.uint8)
+
+        cases = [
+            (
+                "sparse single line",
+                render(416, 29, ["There is it. Right on schedule."]),
+                2,
+            ),
+            (
+                "two-line dialogue",
+                render(236, 59, ["- Come on, boys.", "- Where is it?"]),
+                2,
+            ),
+            (
+                "wide cue without upscale",
+                render(640, 29, ["We should dig the mines east of here."]),
+                1,
+            ),
+            (
+                "upscale boundary 512",
+                render(512, 29, ["Subtitle line near the upscale boundary."]),
+                2,
+            ),
+            (
+                "no-upscale boundary 513",
+                render(513, 29, ["Subtitle line near the upscale boundary."]),
+                1,
+            ),
+            ("tiny single glyph", render(12, 29, ["I"]), 2),
+        ]
+        for label, bmp, scale in cases:
+            with self.subTest(label):
+                ink_fraction = float((bmp < 128).mean())
+                self.assertGreater(ink_fraction, 0.0, label)
+                self.assertLess(ink_fraction, 0.5, label)
+                self.assertGreater(bmp.mean(), 128, label)
+                self.assertTrue(
+                    set(np.unique(bmp).tolist()).issubset({0, 255}), label
+                )
+                out = self._assert_bitmap_roundtrip(cv2, np, bmp, scale)
+                if scale == 1:
+                    self.assertTrue(
+                        np.array_equal(out[20:-20, 20:-20], bmp), label
+                    )
 
     def test_nocr_fallback_for_invalid_text(self):
         text, issues = cs._fallback_invalid_text(

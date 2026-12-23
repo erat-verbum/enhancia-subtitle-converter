@@ -583,14 +583,15 @@ def _read_idx_entries(idx_path: str):
     """Parse VobSub .idx header and [(start_ms, filepos), ...] cue entries."""
     header = []
     entries = []
-    for line in open(idx_path, encoding="latin-1"):
-        m = IDX_TS_RE.match(line)
-        if m:
-            h, mi, s, ms = map(int, m.groups()[:4])
-            entries.append((h * 3600000 + mi * 60000 + s * 1000 + ms,
-                            int(m.group(5), 16)))
-        elif not entries:
-            header.append(line)
+    with open(idx_path, encoding="latin-1") as f:
+        for line in f:
+            m = IDX_TS_RE.match(line)
+            if m:
+                h, mi, s, ms = map(int, m.groups()[:4])
+                entries.append((h * 3600000 + mi * 60000 + s * 1000 + ms,
+                                int(m.group(5), 16)))
+            elif not entries:
+                header.append(line)
     return header, entries
 
 
@@ -598,7 +599,7 @@ def _write_idx_subset(idx_path: str, missing_indices, out_dir: str, tag: str) ->
     """Write a VobSub .idx/.sub pair containing only the selected cue indices."""
     header, entries = _read_idx_entries(idx_path)
     sub_path = idx_path[:-4] + ".sub"
-    sub_data = open(sub_path, "rb").read()
+    sub_data = Path(sub_path).read_bytes()
     ends = [
         entries[i + 1][1] if i + 1 < len(entries) else len(sub_data)
         for i in range(len(entries))
@@ -643,7 +644,7 @@ def _read_vobsub_images(idx_path: str, sub_path: str):
     logging.disable(logging.CRITICAL)
     try:
         items = vobsub.read_items(
-            open(idx_path, "rb").read(), open(sub_path, "rb").read(), 0, idx_path
+            Path(idx_path).read_bytes(), Path(sub_path).read_bytes(), 0, idx_path
         )
     finally:
         logging.disable(old_disable)

@@ -1,0 +1,8 @@
+# VobSub index file, v7 (do not modify this line!)
+palette: 000000, 1e1e1e, fefefe, fc0000, 7e7e7e, bebebe, 00fefc, fc00fd, fefe00, 00007e, 007f00, 7e0000, 00807d, 7e007e, 7e7f00, fefefe
+langidx: 0
+
+id: en, index: 0
+timestamp: 00:00:33:320, filepos: 000000000
+timestamp: 00:06:26:760, filepos: 000001000
+timestamp: 00:09:30:720, filepos: 000002000

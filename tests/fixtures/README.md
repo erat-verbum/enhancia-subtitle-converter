@@ -19,9 +19,15 @@ Files:
 - `raw_model_outputs.jsonl` (19,421) — saved raw outputs from the supported OCR
   model adapters, used to verify no known wrapper artifacts leak through
   `clean_cue()` (`tests/test_text_cleanup.py`).
-- `bitmap_cases.json` + `bitmaps/*.png` (4) — actual tightly cropped VobSub
-  bitmaps (`HOLMES:`, `Sí.`, `FIN`, `Ekki!`) whose ink coverage is dense enough
-  that the old `>50%` pixel-majority rule inverted them.
+- `bitmap_cases.json` + `bitmaps/*.png` (7) — real grayscale VobSub crops:
+  - four dense short cues (`HOLMES:`, `Sí.`, `FIN`, `Ekki!`) whose >50% ink
+    coverage triggered the old pixel-majority inversion bug;
+  - one two-line dialogue cue (59 px tall);
+  - one sparse single-line sentence;
+  - one wide cue (530 px) that exercises the no-upscale branch.
+- `vobsub/castle_in_the_sky_1986_03_eng_subset.idx` + `.sub` — three real
+  VobSub cues from one track, used to test container decoding and cue-subset
+  extraction against the matching bitmap fixtures.
 
 Each JSONL line stores compact, self-contained test inputs and expected outputs;
 the original MKVs, model weights, and `work/`/`tools/` directories are not

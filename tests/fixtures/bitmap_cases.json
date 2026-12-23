@@ -8,7 +8,9 @@
     "bitmap": "bitmaps/01_sherlock_holmes_2009_04_eng_2989520.png",
     "width": 123,
     "height": 19,
-    "ink_fraction": 0.499
+    "ink_fraction": 0.499,
+    "kind": "dense_short_cue",
+    "expected_scale": 2
   },
   {
     "movie": "sherlock_holmes_a_game_of_shadows_2011",
@@ -19,7 +21,9 @@
     "bitmap": "bitmaps/02_sherlock_holmes_a_game_of_shadows_2011_09_spa_342960.png",
     "width": 29,
     "height": 19,
-    "ink_fraction": 0.512
+    "ink_fraction": 0.512,
+    "kind": "dense_short_cue",
+    "expected_scale": 2
   },
   {
     "movie": "sherlock_holmes_a_game_of_shadows_2011",
@@ -30,7 +34,9 @@
     "bitmap": "bitmaps/03_sherlock_holmes_a_game_of_shadows_2011_09_spa_6849520.png",
     "width": 39,
     "height": 19,
-    "ink_fraction": 0.579
+    "ink_fraction": 0.579,
+    "kind": "dense_short_cue",
+    "expected_scale": 2
   },
   {
     "movie": "sherlock_holmes_a_game_of_shadows_2011",
@@ -41,6 +47,47 @@
     "bitmap": "bitmaps/04_sherlock_holmes_a_game_of_shadows_2011_07_ice_3633120.png",
     "width": 57,
     "height": 19,
-    "ink_fraction": 0.565
+    "ink_fraction": 0.565,
+    "kind": "dense_short_cue",
+    "expected_scale": 2
+  },
+  {
+    "movie": "castle_in_the_sky_1986",
+    "track": "03_eng",
+    "lang": "en",
+    "start_ms": 33320,
+    "expected_text": "- Come on, boys.\n- Where is it?",
+    "kind": "multiline_dialogue",
+    "bitmap": "bitmaps/05_castle_in_the_sky_1986_03_eng_33320.png",
+    "width": 236,
+    "height": 59,
+    "ink_fraction": 0.19,
+    "expected_scale": 2
+  },
+  {
+    "movie": "castle_in_the_sky_1986",
+    "track": "03_eng",
+    "lang": "en",
+    "start_ms": 386760,
+    "expected_text": "Things are finally busy for a change.",
+    "kind": "sparse_text",
+    "bitmap": "bitmaps/06_castle_in_the_sky_1986_03_eng_386760.png",
+    "width": 505,
+    "height": 29,
+    "ink_fraction": 0.245,
+    "expected_scale": 2
+  },
+  {
+    "movie": "castle_in_the_sky_1986",
+    "track": "03_eng",
+    "lang": "en",
+    "start_ms": 570720,
+    "expected_text": "We should dig the mines east of here.",
+    "kind": "wide_no_upscale",
+    "bitmap": "bitmaps/07_castle_in_the_sky_1986_03_eng_570720.png",
+    "width": 530,
+    "height": 29,
+    "ink_fraction": 0.243,
+    "expected_scale": 1
   }
 ]
