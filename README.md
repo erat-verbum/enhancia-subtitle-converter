@@ -6,6 +6,7 @@ persists jobs and cue checkpoints in `/state`, and never modifies the source MKV
 
 - Product requirements: [`REQUIREMENTS.md`](REQUIREMENTS.md)
 - Contributor / agent guide: [`AGENTS.md`](AGENTS.md)
+- License: [`MIT`](LICENSE)
 
 ## Run the worker
 
@@ -134,10 +135,13 @@ enhancia_subtitle_converter/
   store.py        SQLite WAL job store, workspace/checkpoint paths
   text_cleanup.py cleanup, formatting and validation stages
 tests/            unittest suites and regression fixtures
-scripts/experiments/  legacy benchmark utilities (not part of the worker image)
 Dockerfile        CUDA llama.cpp build + production runtime image
 .github/workflows/  CI tests/build and release image publishing to GHCR
 ```
+
+## License
+
+MIT
 
 ## Build and releases
 

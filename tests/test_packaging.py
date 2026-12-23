@@ -64,9 +64,10 @@ class PackagingTests(unittest.TestCase):
             ROOT / "requirements.txt",
             ROOT / ".dockerignore",
             ROOT / ".gitignore",
+            ROOT / "LICENSE",
             ROOT / "tests/fixtures/README.md",
         ]
-        for directory in ("enhancia_subtitle_converter", "scripts", "tests"):
+        for directory in ("enhancia_subtitle_converter", "tests"):
             for suffix in ("*.py", "*.yml", "*.yaml"):
                 candidates.extend((ROOT / directory).rglob(suffix))
         for path in candidates:
@@ -81,6 +82,12 @@ class PackagingTests(unittest.TestCase):
                 self.assertNotIn(
                     needle, text, f"developer-specific path {needle!r} in {path}"
                 )
+
+    def test_license_is_mit(self):
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("MIT License", license_text)
+        self.assertIn("Permission is hereby granted, free of charge", license_text)
+        self.assertIn("THE SOFTWARE IS PROVIDED \"AS IS\"", license_text)
 
     def test_dockerignore_excludes_local_development_assets(self):
         ignored = {

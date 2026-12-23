@@ -60,7 +60,6 @@ product contract. This file explains the repository and how to change it safely.
 | Errors → HTTP codes | `enhancia_subtitle_converter/errors.py` |
 | Tests + fixtures | `tests/`, `tests/fixtures/` |
 | Container/CI | `Dockerfile`, `.dockerignore`, `.github/workflows/*.yml`, `requirements.txt` |
-| Legacy benchmarks | `scripts/experiments/` (not shipped in the image) |
 
 Runtime tools during local development are expected under ignored `tools/` (`tools/venv`,
 `tools/models/qwen3-vl-8b`, `tools/llama.cpp`, `tools/seconv`, `tools/ocr-db`,
