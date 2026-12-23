@@ -44,8 +44,9 @@ curl -X DELETE http://localhost:8080/jobs/<job-id>
 
 By default a job writes only `<output stem>.mkv` (or
 `/output/<input stem> - Text Subs.mkv`). SRT files are temporary unless `save_srts` is true, or
-`no_mux` is true (SRT-only job). See `REQUIREMENTS.md` for the full job record, options and error
-semantics.
+`no_mux` is true (SRT-only job). Unknown job IDs return `404`, invalid state operations return
+`409`, and malformed payloads/options/paths return `400`. See `REQUIREMENTS.md` for the full job
+record, options and error semantics.
 
 ## CLI
 
@@ -63,6 +64,24 @@ enhancia-subtitle-converter delete <job-id>
 ```
 
 `python -m enhancia_subtitle_converter serve` starts the worker and API (the container default).
+
+### Configuration
+
+The container defaults match the mounted layout above. Options can be overridden with environment
+variables:
+
+| Variable | Default |
+| --- | --- |
+| `WORKER_HOST`, `WORKER_PORT` | `0.0.0.0`, `8080` |
+| `WORKER_INPUT_DIR`, `WORKER_OUTPUT_DIR`, `WORKER_STATE_DIR` | `/input`, `/output`, `/state` |
+| `MODEL_SERVER_PORT` | `18080` (loopback only) |
+| `LLAMA_SERVER_BIN`, `SECONV_BIN`, `PGSRIP_BIN` | tool paths under `tools/` |
+| `MODEL_PATH`, `MMPROJ_PATH` | Qwen GGUF paths under `tools/models/qwen3-vl-8b/` |
+| `NOCR_DB`, `LATIN_DB`, `RAPIDOCR_DIR` | OCR data/model paths under `tools/` |
+| `PROMPT_FILE`, `MKVMERGE_BIN`, `MKVEXTRACT_BIN` | package prompt, `mkvmerge`, `mkvextract` |
+
+`docker build` accepts `--build-arg LLAMA_BUILD_JOBS=1` (or `2`) to cap CUDA compile parallelism and
+RAM use.
 
 ## Development
 

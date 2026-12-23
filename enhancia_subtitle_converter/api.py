@@ -33,8 +33,10 @@ class JobRequestHandler(BaseHTTPRequestHandler):
             length = int(raw_len)
         except ValueError as exc:
             raise ValidationError("invalid Content-Length") from exc
-        if length <= 0 or length > 10 * 1024 * 1024:
+        if length <= 0:
             raise ValidationError("request body is required")
+        if length > 10 * 1024 * 1024:
+            raise ValidationError("request body too large")
         raw = self.rfile.read(length)
         try:
             return json.loads(raw.decode("utf-8"))

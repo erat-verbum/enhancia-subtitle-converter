@@ -68,6 +68,23 @@ class JobManager:
     def get_job(self, job_id: str) -> dict:
         return self.store.get_job(job_id)
 
+    def _control_for_running_locked(self, job_id: str) -> JobControl:
+        """Wait briefly for the worker loop to attach a control object to a running job."""
+        while self._active_control is None or self._active_job_id != job_id:
+            job = self.store.get_job(job_id)
+            if job["state"] != "running":
+                raise ConflictError(
+                    f"job {job_id} is {job['state']}; only running jobs can be controlled"
+                )
+            if (
+                self._stop_event.is_set()
+                or self._thread is None
+                or not self._thread.is_alive()
+            ):
+                raise ConflictError(f"worker is not controlling job {job_id}")
+            self._cond.wait(timeout=0.05)
+        return self._active_control
+
     def pause(self, job_id: str) -> dict:
         with self._cond:
             job = self.store.get_job(job_id)
@@ -75,11 +92,15 @@ class JobManager:
                 raise ConflictError(
                     f"job {job_id} is {job['state']}; only running jobs can be paused"
                 )
-            control = self._active_control
-            if control is None or self._active_job_id != job_id:
-                raise ConflictError(f"job {job_id} is not running")
+            control = self._control_for_running_locked(job_id)
             control.request_pause()
             while job["state"] == "running":
+                if self._stop_event.is_set() and (
+                    self._active_control is None or self._active_job_id != job_id
+                ):
+                    raise ConflictError(
+                        f"worker shut down before job {job_id} could pause"
+                    )
                 self._cond.wait(timeout=0.1)
                 job = self.store.get_job(job_id)
             if job["state"] != "paused":
@@ -90,6 +111,8 @@ class JobManager:
 
     def resume(self, job_id: str) -> dict:
         with self._cond:
+            if self._stop_event.is_set():
+                raise ConflictError("worker is shutting down")
             record = self.store.resume_paused(job_id)
             self._cond.notify_all()
             return record
@@ -97,12 +120,7 @@ class JobManager:
     def cancel(self, job_id: str) -> dict:
         with self._cond:
             job = self.store.get_job(job_id)
-            if job["state"] == "queued":
-                record = self.store.cancel_job(job_id)
-                self.store.cleanup_job_files(job_id)
-                self._cond.notify_all()
-                return record
-            if job["state"] == "paused":
+            if job["state"] in ("queued", "paused"):
                 record = self.store.cancel_job(job_id)
                 self.store.cleanup_job_files(job_id)
                 self._cond.notify_all()
@@ -111,9 +129,15 @@ class JobManager:
                 raise ConflictError(
                     f"job {job_id} is {job['state']}; only active jobs can be cancelled"
                 )
-            control = self._active_control
-            if control is None or self._active_job_id != job_id:
-                raise ConflictError(f"job {job_id} is not running")
+            if self._active_control is None or self._active_job_id != job_id:
+                if self._stop_event.is_set() or not (
+                    self._thread is not None and self._thread.is_alive()
+                ):
+                    record = self.store.cancel_job(job_id)
+                    self.store.cleanup_job_files(job_id)
+                    self._cond.notify_all()
+                    return record
+            control = self._control_for_running_locked(job_id)
             control.request_cancel()
             while job["state"] == "running":
                 self._cond.wait(timeout=0.1)
@@ -133,29 +157,33 @@ class JobManager:
     # ------------------------------------------------------------------
     def _loop(self) -> None:
         while not self._stop_event.is_set():
-            job = self.store.first_in_states(("running",))
-            if job is None:
-                if self.store.has_state("paused"):
-                    self._idle_wait()
-                    continue
-                queued = self.store.first_in_states(("queued",))
-                if queued is None:
-                    self._idle_wait()
-                    continue
-                if self._stop_event.is_set():
-                    break
-                try:
-                    job = self.store.claim_queued(queued["id"])
-                except (ConflictError, NotFoundError):
-                    continue
-
-            job_id = job["id"]
-            control = JobControl()
+            job = None
+            control = None
             with self._cond:
                 if self._stop_event.is_set():
                     break
-                self._active_control = control
-                self._active_job_id = job_id
+                running = self.store.first_in_states(("running",))
+                if running is not None:
+                    job = running
+                    control = JobControl()
+                elif not self.store.has_state("paused"):
+                    queued = self.store.first_in_states(("queued",))
+                    if queued is not None:
+                        try:
+                            job = self.store.claim_queued(queued["id"])
+                        except (ConflictError, NotFoundError):
+                            continue
+                        control = JobControl()
+                if job is not None and control is not None:
+                    self._active_control = control
+                    self._active_job_id = job["id"]
+                    self._cond.notify_all()
+
+            if job is None or control is None:
+                self._idle_wait()
+                continue
+
+            job_id = job["id"]
 
             def on_progress(percent: int, eta_seconds: int | None, jid=job_id) -> None:
                 self.store.update_progress(jid, percent, eta_seconds)
@@ -175,28 +203,30 @@ class JobManager:
 
             with self._cond:
                 try:
-                    if control.cancel_requested:
-                        if self.store.get_job(job_id)["state"] == "running":
+                    state = self.store.get_job(job_id)["state"]
+                    completed = outcome == RunOutcome.COMPLETED or getattr(
+                        outcome, "value", None
+                    ) == "completed"
+                    if completed:
+                        if state == "running":
+                            self.store.complete_running(job_id)
+                        self.store.cleanup_job_files(job_id)
+                    elif control.cancel_requested:
+                        if state == "running":
                             self.store.cancel_job(job_id)
                         self.store.cleanup_job_files(job_id)
                     elif control.shutdown_requested or self._stop_event.is_set():
                         # Leave state running: next start resumes from the checkpoint.
                         pass
                     elif error is not None:
-                        if self.store.get_job(job_id)["state"] == "running":
+                        if state == "running":
                             self.store.fail_running(job_id, str(error))
                         self.store.cleanup_job_files(job_id)
                     elif control.pause_requested:
-                        if self.store.get_job(job_id)["state"] == "running":
+                        if state == "running":
                             self.store.pause_running(job_id)
-                    elif outcome == RunOutcome.COMPLETED or getattr(
-                        outcome, "value", None
-                    ) == "completed":
-                        if self.store.get_job(job_id)["state"] == "running":
-                            self.store.complete_running(job_id)
-                        self.store.cleanup_job_files(job_id)
                     else:
-                        if self.store.get_job(job_id)["state"] == "running":
+                        if state == "running":
                             self.store.fail_running(
                                 job_id, "conversion stopped unexpectedly"
                             )

@@ -5,6 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
+from enhancia_subtitle_converter.converter import RunOutcome
 from enhancia_subtitle_converter.errors import ConflictError, NotFoundError
 from enhancia_subtitle_converter.jobs import JobManager
 from enhancia_subtitle_converter.store import JobStore
@@ -227,6 +228,81 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(NotFoundError):
             manager.get_job(job["id"])
         self.assertTrue(output.is_file())
+
+    def test_pause_and_cancel_racing_completion_keep_completed_state(self):
+        for action in ("pause", "cancel"):
+            with self.subTest(action=action):
+                started = threading.Event()
+
+                class CompletingConverter:
+                    def __call__(self, job_id, parameters, config, control, progress):
+                        started.set()
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline:
+                            if getattr(control, action + "_requested"):
+                                break
+                            time.sleep(0.005)
+                        # Finish normally after the stop request arrives: completion
+                        # must win over a pause/cancel that missed its safe point.
+                        return RunOutcome.COMPLETED
+
+                manager = self.new_manager(CompletingConverter())
+                job = manager.submit({"input": str(self.mkv)})
+                manager.start()
+                self.assertTrue(started.wait(2))
+                outcome = []
+
+                def do_action():
+                    try:
+                        outcome.append(("ok", getattr(manager, action)(job["id"])))
+                    except Exception as exc:  # noqa: BLE001
+                        outcome.append(("error", exc))
+
+                thread = threading.Thread(target=do_action)
+                thread.start()
+                thread.join(3)
+                self.assertFalse(thread.is_alive(), "pause/cancel call hung")
+                self.assertEqual(manager.get_job(job["id"])["state"], "completed")
+                self.assertEqual(outcome[0][0], "error")
+                self.assertIsInstance(outcome[0][1], ConflictError)
+                manager.close()
+                self.managers.remove(manager)
+
+    def test_shutdown_while_pause_waiting_returns_conflict_without_hanging(self):
+        started = threading.Event()
+
+        class Converter:
+            def __call__(self, job_id, parameters, config, control, progress):
+                started.set()
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not control.pause_requested:
+                    time.sleep(0.005)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not control.shutdown_requested:
+                    time.sleep(0.005)
+                return RunOutcome.STOPPED
+
+        manager = self.new_manager(Converter())
+        job = manager.submit({"input": str(self.mkv)})
+        manager.start()
+        self.assertTrue(started.wait(2))
+        outcome = []
+
+        def do_pause():
+            try:
+                outcome.append(("ok", manager.pause(job["id"])))
+            except Exception as exc:  # noqa: BLE001
+                outcome.append(("error", exc))
+
+        thread = threading.Thread(target=do_pause)
+        thread.start()
+        time.sleep(0.05)
+        manager.shutdown()
+        thread.join(3)
+        self.assertFalse(thread.is_alive(), "pause hung during shutdown")
+        self.assertEqual(outcome[0][0], "error")
+        self.assertIsInstance(outcome[0][1], ConflictError)
+        self.assertEqual(manager.get_job(job["id"])["state"], "running")
 
     def test_start_removes_orphaned_state_files_for_terminal_jobs(self):
         store = JobStore(self.config)
