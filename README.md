@@ -86,7 +86,9 @@ variables:
 | `PROMPT_FILE`, `MKVMERGE_BIN`, `MKVEXTRACT_BIN` | package prompt, `mkvmerge`, `mkvextract` |
 
 `docker build` accepts `--build-arg LLAMA_BUILD_JOBS=1` (or `2`) to cap CUDA compile parallelism and
-RAM use.
+RAM use, and `--build-arg LLAMA_CUDA_ARCHITECTURES=89-real` to target a specific GPU architecture.
+The default builds `75-virtual;80-virtual;86-real;89-real;90-virtual` without requiring a GPU at
+build time.
 
 ## Development
 

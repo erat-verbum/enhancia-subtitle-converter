@@ -29,6 +29,7 @@ rebulk==6.0.4
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1
+setuptools==84.2.1
 shapely==2.2.0
 six==1.17.0
 tqdm==4.70.2

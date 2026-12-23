@@ -10,6 +10,7 @@ FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS llama-builder
 
 ARG LLAMA_CPP_TAG=b13580
 ARG LLAMA_BUILD_JOBS=2
+ARG LLAMA_CUDA_ARCHITECTURES="75-virtual;80-virtual;86-real;89-real;90-virtual"
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -25,6 +26,9 @@ RUN git clone --depth 1 --branch "${LLAMA_CPP_TAG}" \
 
 RUN cmake -S /src/llama.cpp -B /src/llama.cpp/build \
         -DGGML_CUDA=ON \
+        -DGGML_NATIVE=OFF \
+        -DCMAKE_CUDA_ARCHITECTURES="${LLAMA_CUDA_ARCHITECTURES}" \
+        -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath-link,/usr/local/cuda/compat" \
         -DLLAMA_CURL=OFF \
         -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /src/llama.cpp/build --target llama-server -j"${LLAMA_BUILD_JOBS}" \
@@ -69,7 +73,9 @@ RUN python3 -m venv /opt/venv
 
 WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+# Install only the pinned closure to avoid pgsrip pulling GUI opencv-python
+# alongside the pinned headless OpenCV build.
+RUN pip install --no-cache-dir --no-deps -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
 COPY enhancia_subtitle_converter /app/enhancia_subtitle_converter
