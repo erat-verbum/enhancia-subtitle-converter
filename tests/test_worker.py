@@ -53,8 +53,12 @@ class WorkerTests(unittest.TestCase):
         )
         manager.start()
         wait_until(
-            lambda: manager.get_job(job1["id"])["state"] == "completed"
-            and manager.get_job(job2["id"])["state"] == "completed"
+            lambda: all(
+                manager.get_job(job["id"])["state"] == "completed"
+                and not manager.store.work_dir(job["id"]).exists()
+                and not manager.store.checkpoint_dir(job["id"]).exists()
+                for job in (job1, job2)
+            )
         )
 
         self.assertEqual([c["job_id"] for c in fake.calls], [job1["id"], job2["id"]])
@@ -112,6 +116,8 @@ class WorkerTests(unittest.TestCase):
         wait_until(
             lambda: manager.get_job(job1["id"])["state"] == "completed"
             and manager.get_job(job2["id"])["state"] == "completed"
+            and not manager.store.work_dir(job1["id"]).exists()
+            and not manager.store.checkpoint_dir(job1["id"]).exists()
         )
         self.assertEqual(
             [c["job_id"] for c in fake.calls], [job1["id"], job1["id"], job2["id"]]
@@ -181,8 +187,12 @@ class WorkerTests(unittest.TestCase):
         )
         manager.start()
         wait_until(
-            lambda: manager.get_job(job1["id"])["state"] == "failed"
-            and manager.get_job(job2["id"])["state"] == "failed"
+            lambda: all(
+                manager.get_job(job["id"])["state"] == "failed"
+                and not manager.store.work_dir(job["id"]).exists()
+                and not manager.store.checkpoint_dir(job["id"]).exists()
+                for job in (job1, job2)
+            )
         )
         for job in (job1, job2):
             record = manager.get_job(job["id"])
@@ -390,6 +400,8 @@ class WorkerTests(unittest.TestCase):
         wait_until(
             lambda: manager.get_job(running["id"])["state"] == "completed"
             and manager.get_job(queued["id"])["state"] == "completed"
+            and not manager.store.work_dir(running["id"]).exists()
+            and not manager.store.checkpoint_dir(running["id"]).exists()
         )
         self.assertEqual(
             [c["job_id"] for c in fake.calls], [running["id"], queued["id"]]
