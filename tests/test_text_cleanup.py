@@ -1,5 +1,4 @@
 """Unit and raw-output regression tests for text_cleanup."""
-import glob
 import json
 import os
 import re
@@ -178,44 +177,34 @@ class Tests(unittest.TestCase):
             "lightonocr3_0.8b": {"greek_wrong_script", "residual_wrapper"},
             "lightonocr3_4b": {"greek_wrong_script", "residual_wrapper"},
         }
-        saved = list(_iter_saved_raw())
-        if not saved:
-            self.skipTest("saved raw model outputs are not present in this checkout")
+        fixture = os.path.join(
+            os.path.dirname(__file__), "fixtures", "raw_model_outputs.jsonl"
+        )
+        with open(fixture, encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        self.assertTrue(records)
         checked = 0
-        for name, kind, data in saved:
+        for record in records:
+            name = record["model"]
             if name not in supported:
                 continue
-            rows = []
-            if isinstance(data, list):
-                rows = [(r.get("raw"), r.get("lang")) for r in data]
-            else:
-                for recs in data.values():
-                    rows.extend((r.get("raw"), None) for r in recs)
-            for raw, lang in rows:
-                checked += 1
-                res = clean_cue(name, raw, lang=lang if lang in ("el", "ell") else None)
-                extra = set(res.issues) - allowed[name] - {"overlong"}
-                assert not extra, (
-                    f"{name}/{kind} raw={raw!r} -> {res.text!r} issues={res.issues}"
-                )
-                if name == "dots_ocr":
-                    assert "*" not in res.text, repr(res.text)
-                if name == "olmocr2_7b":
-                    assert "primary_language:" not in res.text, repr(res.text)
-                if name.startswith("lighton"):
-                    assert "<think" not in res.text.lower() and "```" not in res.text, repr(res.text)
-                if name == "mineru25_pro":
-                    assert chr(92) + "(" not in res.text and chr(92) + "[" not in res.text, repr(res.text)
+            raw = record["raw"]
+            lang = record.get("lang")
+            checked += 1
+            res = clean_cue(name, raw, lang=lang if lang in ("el", "ell") else None)
+            extra = set(res.issues) - allowed[name] - {"overlong"}
+            assert not extra, (
+                f"{name} raw={raw!r} -> {res.text!r} issues={res.issues}"
+            )
+            if name == "dots_ocr":
+                assert "*" not in res.text, repr(res.text)
+            if name == "olmocr2_7b":
+                assert "primary_language:" not in res.text, repr(res.text)
+            if name.startswith("lighton"):
+                assert "<think" not in res.text.lower() and "```" not in res.text, repr(res.text)
+            if name == "mineru25_pro":
+                assert chr(92) + "(" not in res.text and chr(92) + "[" not in res.text, repr(res.text)
         assert checked > 0
-
-
-def _iter_saved_raw():
-    for path in sorted(glob.glob(os.path.join(ROOT, "work/gold_tos/results/*.json"))):
-        with open(path, encoding="utf-8") as f:
-            yield os.path.basename(path)[:-5], "gold", json.load(f)
-    for path in sorted(glob.glob(os.path.join(ROOT, "work/dev/results/*.json"))):
-        with open(path, encoding="utf-8") as f:
-            yield os.path.basename(path)[:-5], "dev", json.load(f)
 
 
 if __name__ == "__main__":

@@ -16,10 +16,14 @@ Files:
   wrapping, dialogue-dash spacing, or semantic line-break cleanup.
 - `fallback_cases.jsonl` (2) — invalid OCR outputs recovered through the
   validated nOCR fallback (Pacific Rim Swedish and Finnish).
+- `raw_model_outputs.jsonl` (19,421) — saved raw outputs from the supported OCR
+  model adapters, used to verify no known wrapper artifacts leak through
+  `clean_cue()` (`tests/test_text_cleanup.py`).
 - `bitmap_cases.json` + `bitmaps/*.png` (4) — actual tightly cropped VobSub
   bitmaps (`HOLMES:`, `Sí.`, `FIN`, `Ekki!`) whose ink coverage is dense enough
   that the old `>50%` pixel-majority rule inverted them.
 
-Each JSONL line records the movie slug, track, ISO language, cue start time in
-milliseconds, production input(s), and expected output. The regression runner is
-`tests/test_failure_regressions.py`.
+Each JSONL line stores compact, self-contained test inputs and expected outputs;
+the original MKVs, model weights, and `work/`/`tools/` directories are not
+required to run the regression suite. The regression runners are
+`tests/test_failure_regressions.py` and `tests/test_text_cleanup.py`.
