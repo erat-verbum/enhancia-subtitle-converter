@@ -320,6 +320,54 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(manager.store.checkpoint_dir(cancelled["id"]).exists())
         self.assertFalse(manager.store.work_dir("job_unknown").exists())
 
+    def test_cleanup_error_does_not_kill_worker_loop(self):
+        fake = FakeConverter(write_output=True)
+        manager = self.new_manager(fake)
+        original = manager.store.cleanup_job_files
+        calls = {"n": 0}
+
+        def flaky_cleanup(job_id):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("cleanup denied")
+            return original(job_id)
+
+        manager.store.cleanup_job_files = flaky_cleanup
+        job1 = manager.submit({"input": str(self.mkv)})
+        job2 = manager.submit(
+            {"input": str(self.mkv), "output": str(Path(self.config.output_dir) / "b.mkv")}
+        )
+        with self.assertLogs("enhancia_subtitle_converter.jobs", level="ERROR"):
+            manager.start()
+            wait_until(
+                lambda: manager.get_job(job1["id"])["state"] == "completed"
+                and manager.get_job(job2["id"])["state"] == "completed"
+            )
+        self.assertTrue(manager._thread.is_alive())
+
+    def test_shutdown_timeout_keeps_store_open_for_live_worker(self):
+        started = threading.Event()
+
+        class SlowConverter:
+            def __call__(self, job_id, parameters, config, control, progress):
+                started.set()
+                time.sleep(0.25)
+                return RunOutcome.STOPPED
+
+        manager = self.new_manager(SlowConverter())
+        job = manager.submit({"input": str(self.mkv)})
+        manager.start()
+        self.assertTrue(started.wait(2))
+        self.assertFalse(manager.shutdown(timeout=0.01))
+        with self.assertLogs("enhancia_subtitle_converter.jobs", level="WARNING"):
+            manager.close(timeout=0.01)
+        # The database must remain usable while the worker thread is still alive.
+        self.assertEqual(manager.get_job(job["id"])["state"], "running")
+        wait_until(lambda: not manager._thread.is_alive())
+        self.assertEqual(manager.get_job(job["id"])["state"], "running")
+        manager.close()
+        self.managers.remove(manager)
+
     def test_restart_resumes_interrupted_running_job_from_checkpoint(self):
         store = JobStore(self.config)
         running = store.create_job({"input": str(self.mkv)})

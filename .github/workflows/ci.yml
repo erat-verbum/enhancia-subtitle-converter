@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
   push:
+    branches:
+      - "**"
 
 jobs:
   test:
@@ -36,4 +38,4 @@ jobs:
           push: false
           tags: enhancia-subtitle-converter:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=min

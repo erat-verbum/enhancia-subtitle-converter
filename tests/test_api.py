@@ -163,7 +163,7 @@ class ApiTests(unittest.TestCase):
         status, _ = self.request("DELETE", f"/jobs/{active['id']}")
         self.assertEqual(status, 204)
 
-    def test_resume_running_returns_running(self):
+    def test_resume_running_returns_conflict(self):
         gate = threading.Event()
         self.start_server(FakeConverter(complete_event=gate))
         job = self.manager.submit({"input": str(self.mkv)})

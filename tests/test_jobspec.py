@@ -213,6 +213,38 @@ class SelectionTests(unittest.TestCase):
             [],
         )
 
+    def test_latin_script_languages_and_und_are_default_western(self):
+        tracks = [
+            {
+                "id": idx,
+                "type": "subtitles",
+                "codec": "VobSub",
+                "properties": {"language": lang},
+            }
+            for idx, lang in enumerate(
+                ("pol", "cat", "ces", "hun", "hrv", "eus", "ell", "und", "hin"),
+                start=1,
+            )
+        ]
+        selected = converter._select_tracks(tracks, JobOptions())
+        self.assertEqual([t["id"] for t in selected], [1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(
+            converter._non_western_drop_ids({"tracks": tracks}, JobOptions(), {t["id"] for t in selected}),
+            [9],
+        )
+        self.assertEqual(
+            converter._replacement_track_name({"properties": {"language": "pol"}}),
+            "Polish",
+        )
+        self.assertEqual(
+            converter._replacement_track_name({"properties": {"language": "und"}}),
+            "Undetermined",
+        )
+        self.assertEqual(converter._iso_code("pol"), "pl")
+        self.assertIn("pl", converter.LATIN_ITALIC_ISO)
+        self.assertIn("eu", converter.LATIN_ITALIC_ISO)
+        self.assertNotIn("el", converter.LATIN_ITALIC_ISO)
+
     def test_assign_images_to_entries_handles_skipped_and_duplicate_starts(self):
         expected = [(1000, 0), (2000, 0), (2000, 0), (4000, 0)]
         images = [(1001, 1500, b"a"), (2000, 2500, b"b"), (2000, 2501, b"c")]

@@ -1,6 +1,7 @@
 """Single-worker job manager: FIFO queue, pause/resume/cancel, crash recovery."""
 from __future__ import annotations
 
+import logging
 import threading
 
 from .config import Config
@@ -9,6 +10,8 @@ from .converter import RunOutcome, run_conversion
 from .errors import ConflictError, NotFoundError
 from .jobspec import resolve_submission
 from .store import JobStore
+
+log = logging.getLogger(__name__)
 
 
 class JobManager:
@@ -28,28 +31,34 @@ class JobManager:
     # Lifecycle
     # ------------------------------------------------------------------
     def start(self) -> None:
-        self.store.cleanup_orphaned_files()
         with self._cond:
             if self._thread is not None and self._thread.is_alive():
                 return
+            self.store.cleanup_orphaned_files()
             self._stop_event.clear()
             self._thread = threading.Thread(
                 target=self._loop, name="subtitle-worker", daemon=True
             )
             self._thread.start()
 
-    def shutdown(self, timeout: float = 30.0) -> None:
+    def shutdown(self, timeout: float = 30.0) -> bool:
         with self._cond:
             self._stop_event.set()
             if self._active_control is not None:
                 self._active_control.request_shutdown()
             self._cond.notify_all()
         thread = self._thread
-        if thread is not None and thread.is_alive():
+        if thread is not None:
             thread.join(timeout=timeout)
+            return not thread.is_alive()
+        return True
 
-    def close(self) -> None:
-        self.shutdown()
+    def close(self, timeout: float = 30.0) -> None:
+        if not self.shutdown(timeout=timeout):
+            log.warning(
+                "worker thread is still running; keeping the job store open"
+            )
+            return
         self.store.close()
 
     # ------------------------------------------------------------------
@@ -121,8 +130,8 @@ class JobManager:
         with self._cond:
             job = self.store.get_job(job_id)
             if job["state"] in ("queued", "paused"):
+                self._cleanup_job_files(job_id)
                 record = self.store.cancel_job(job_id)
-                self.store.cleanup_job_files(job_id)
                 self._cond.notify_all()
                 return record
             if job["state"] != "running":
@@ -133,8 +142,8 @@ class JobManager:
                 if self._stop_event.is_set() or not (
                     self._thread is not None and self._thread.is_alive()
                 ):
+                    self._cleanup_job_files(job_id)
                     record = self.store.cancel_job(job_id)
-                    self.store.cleanup_job_files(job_id)
                     self._cond.notify_all()
                     return record
             control = self._control_for_running_locked(job_id)
@@ -149,8 +158,15 @@ class JobManager:
             return job
 
     def delete(self, job_id: str) -> None:
-        self.store.delete_job(job_id)
-        self.store.cleanup_job_files(job_id)
+        with self._cond:
+            self.store.delete_job(job_id)
+            self._cleanup_job_files(job_id)
+
+    def _cleanup_job_files(self, job_id: str) -> None:
+        try:
+            self.store.cleanup_job_files(job_id)
+        except Exception:  # noqa: BLE001
+            log.exception("failed to clean state files for job %s", job_id)
 
     # ------------------------------------------------------------------
     # Worker loop
@@ -162,18 +178,23 @@ class JobManager:
             with self._cond:
                 if self._stop_event.is_set():
                     break
-                running = self.store.first_in_states(("running",))
-                if running is not None:
-                    job = running
-                    control = JobControl()
-                elif not self.store.has_state("paused"):
-                    queued = self.store.first_in_states(("queued",))
-                    if queued is not None:
-                        try:
-                            job = self.store.claim_queued(queued["id"])
-                        except (ConflictError, NotFoundError):
-                            continue
+                try:
+                    running = self.store.first_in_states(("running",))
+                    if running is not None:
+                        job = running
                         control = JobControl()
+                    elif not self.store.has_state("paused"):
+                        queued = self.store.first_in_states(("queued",))
+                        if queued is not None:
+                            try:
+                                job = self.store.claim_queued(queued["id"])
+                            except (ConflictError, NotFoundError):
+                                continue
+                            control = JobControl()
+                except Exception:  # noqa: BLE001
+                    log.exception("failed to select next job")
+                    job = None
+                    control = None
                 if job is not None and control is not None:
                     self._active_control = control
                     self._active_job_id = job["id"]
@@ -204,24 +225,21 @@ class JobManager:
             with self._cond:
                 try:
                     state = self.store.get_job(job_id)["state"]
-                    completed = outcome == RunOutcome.COMPLETED or getattr(
-                        outcome, "value", None
-                    ) == "completed"
-                    if completed:
+                    if outcome == RunOutcome.COMPLETED:
                         if state == "running":
                             self.store.complete_running(job_id)
-                        self.store.cleanup_job_files(job_id)
+                        self._cleanup_job_files(job_id)
                     elif control.cancel_requested:
+                        self._cleanup_job_files(job_id)
                         if state == "running":
                             self.store.cancel_job(job_id)
-                        self.store.cleanup_job_files(job_id)
                     elif control.shutdown_requested or self._stop_event.is_set():
                         # Leave state running: next start resumes from the checkpoint.
                         pass
                     elif error is not None:
                         if state == "running":
                             self.store.fail_running(job_id, str(error))
-                        self.store.cleanup_job_files(job_id)
+                        self._cleanup_job_files(job_id)
                     elif control.pause_requested:
                         if state == "running":
                             self.store.pause_running(job_id)
@@ -230,7 +248,16 @@ class JobManager:
                             self.store.fail_running(
                                 job_id, "conversion stopped unexpectedly"
                             )
-                        self.store.cleanup_job_files(job_id)
+                        self._cleanup_job_files(job_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("failed to finalize job %s", job_id)
+                    try:
+                        if self.store.get_job(job_id)["state"] == "running":
+                            self.store.fail_running(
+                                job_id, "worker failed to finalize job"
+                            )
+                    except Exception:  # noqa: BLE001
+                        log.exception("failed to mark job %s failed", job_id)
                 finally:
                     self._active_control = None
                     self._active_job_id = None

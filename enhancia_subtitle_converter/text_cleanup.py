@@ -466,8 +466,7 @@ def clean_cue(
     max_width: int = 42,
     max_lines: int = 2,
 ) -> CleanedCue:
-    text = sanitize_transport(raw)
-    text = decode_model_output(model, text)
+    text = decode_model_output(model, raw)
     text = format_subtitle_text(text, max_width=max_width, max_lines=max_lines)
     issues = validate_subtitle_text(text, lang=lang)
     return CleanedCue(text=text, issues=tuple(issues))

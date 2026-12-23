@@ -71,7 +71,7 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
-def _validate_options(raw) -> JobOptions:
+def _validate_options(raw, default_workers: int = 8) -> JobOptions:
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
@@ -100,7 +100,7 @@ def _validate_options(raw) -> JobOptions:
             raise ValidationError("option tracks must be an array of positive integers")
         tracks = tuple(raw["tracks"])
 
-    workers = 8
+    workers = default_workers
     if "workers" in raw:
         value = raw["workers"]
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
@@ -143,19 +143,9 @@ def resolve_submission(
     if input_path.suffix.lower() != ".mkv":
         raise ValidationError("input must be an .mkv file")
 
-    options = _validate_options(parameters.get("options"))
-    if "workers" not in (parameters.get("options") or {}):
-        options = JobOptions(
-            langs=options.langs,
-            tracks=options.tracks,
-            all_languages=options.all_languages,
-            keep_non_western=options.keep_non_western,
-            save_srts=options.save_srts,
-            no_mux=options.no_mux,
-            no_nocr_italics=options.no_nocr_italics,
-            no_consensus=options.no_consensus,
-            workers=max(1, int(config.default_workers)),
-        )
+    options = _validate_options(
+        parameters.get("options"), max(1, int(config.default_workers))
+    )
 
     output_root = Path(config.output_dir).resolve()
     if "output" in parameters:

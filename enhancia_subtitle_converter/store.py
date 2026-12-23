@@ -151,7 +151,10 @@ class JobStore:
                 "VALUES (?, ?, 'queued', 0, ?)",
                 (job_id, payload, utc_now()),
             )
-        return self.get_job(job_id)
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            return self._record(row)
 
     def _transition(
         self,
@@ -160,24 +163,29 @@ class JobStore:
         new_state: str,
         **updates,
     ) -> dict:
+        fields = {"state": new_state}
+        fields.update(updates)
+        assignments = ", ".join(f"{key} = ?" for key in fields)
+        marks = ",".join("?" for _ in allowed_states)
         with self._lock, self._conn:
-            row = self._conn.execute(
-                "SELECT * FROM jobs WHERE id = ?", (job_id,)
-            ).fetchone()
-            if row is None:
-                raise NotFoundError(f"job not found: {job_id}")
-            if row["state"] not in allowed_states:
+            cursor = self._conn.execute(
+                f"UPDATE jobs SET {assignments} WHERE id = ? "
+                f"AND state IN ({marks})",
+                (*fields.values(), job_id, *allowed_states),
+            )
+            if cursor.rowcount != 1:
+                row = self._conn.execute(
+                    "SELECT state FROM jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+                if row is None:
+                    raise NotFoundError(f"job not found: {job_id}")
                 raise ConflictError(
                     f"job {job_id} is {row['state']}; cannot transition to {new_state}"
                 )
-            fields = {"state": new_state}
-            fields.update(updates)
-            assignments = ", ".join(f"{key} = ?" for key in fields)
-            self._conn.execute(
-                f"UPDATE jobs SET {assignments} WHERE id = ?",
-                (*fields.values(), job_id),
-            )
-        return self.get_job(job_id)
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            return self._record(row)
 
     def claim_queued(self, job_id: str) -> dict:
         return self._transition(
@@ -229,30 +237,29 @@ class JobStore:
         pct = max(0, min(99, int(percent)))
         eta = None if eta_seconds is None else max(0, int(eta_seconds))
         with self._lock, self._conn:
-            row = self._conn.execute(
-                "SELECT state, percent FROM jobs WHERE id = ?", (job_id,)
-            ).fetchone()
-            if row is None or row["state"] != "running":
-                return
-            pct = max(int(row["percent"]), pct)
             self._conn.execute(
-                "UPDATE jobs SET percent = ?, eta_seconds = ? "
+                "UPDATE jobs SET percent = MAX(percent, ?), eta_seconds = ? "
                 "WHERE id = ? AND state = 'running'",
                 (pct, eta, job_id),
             )
 
     def delete_job(self, job_id: str) -> None:
+        terminal = tuple(sorted(TERMINAL_STATES))
+        marks = ",".join("?" for _ in terminal)
         with self._lock, self._conn:
-            row = self._conn.execute(
-                "SELECT state FROM jobs WHERE id = ?", (job_id,)
-            ).fetchone()
-            if row is None:
-                raise NotFoundError(f"job not found: {job_id}")
-            if row["state"] not in TERMINAL_STATES:
+            cursor = self._conn.execute(
+                f"DELETE FROM jobs WHERE id = ? AND state IN ({marks})",
+                (job_id, *terminal),
+            )
+            if cursor.rowcount == 0:
+                row = self._conn.execute(
+                    "SELECT state FROM jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+                if row is None:
+                    raise NotFoundError(f"job not found: {job_id}")
                 raise ConflictError(
                     f"job {job_id} is {row['state']}; only finished jobs can be deleted"
                 )
-            self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
 
     def close(self) -> None:
         with self._lock:

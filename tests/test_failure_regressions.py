@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)
 
 from enhancia_subtitle_converter import converter as cs
 from enhancia_subtitle_converter.text_cleanup import format_subtitle_text
+from tests.support import require_media_deps
 
 
 def _load_jsonl(name):
@@ -74,11 +75,7 @@ class FailureRegressionTests(unittest.TestCase):
             )
 
     def test_bitmap_cases_preserve_ink_orientation_and_scaling(self):
-        try:
-            import cv2
-            import numpy as np
-        except Exception:
-            self.skipTest("cv2/numpy media dependencies are not installed")
+        cv2, np = require_media_deps(self)
         with open(
             os.path.join(FIXTURES, "bitmap_cases.json"), encoding="utf-8"
         ) as f:
@@ -126,11 +123,7 @@ class FailureRegressionTests(unittest.TestCase):
             self.assertTrue(np.array_equal(restored, bmp), src)
 
     def test_vobsub_fixture_decodes_to_bitmap_fixtures_and_subset(self):
-        try:
-            import cv2
-            import numpy as np
-        except Exception:
-            self.skipTest("cv2/numpy media dependencies are not installed")
+        cv2, np = require_media_deps(self)
         idx = os.path.join(
             FIXTURES, "vobsub", "castle_in_the_sky_1986_03_eng_subset.idx"
         )

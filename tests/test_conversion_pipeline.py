@@ -1,7 +1,10 @@
 """Tests for resumable conversion pipeline and atomic mux publishing."""
 import contextlib
 import dataclasses
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -48,6 +51,7 @@ class ConversionPipelineTests(unittest.TestCase):
         work.mkdir(parents=True)
         (work / "02_eng.idx").write_text("", encoding="latin-1")
         (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
         control = JobControl()
         ocr_calls = []
 
@@ -108,6 +112,7 @@ class ConversionPipelineTests(unittest.TestCase):
         work.mkdir(parents=True)
         (work / "02_eng.idx").write_text("", encoding="latin-1")
         (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
         parameters = {"input": str(self.mkv), "options": {"workers": 1}}
         images = [(1000, 1500, b"cue")]
         final_mkv = Path(self.config.output_dir) / "movie - Text Subs.mkv"
@@ -133,6 +138,228 @@ class ConversionPipelineTests(unittest.TestCase):
         self.assertEqual(len(mux.call_args.args[3]), 1)
         self.assertFalse((Path(self.config.output_dir) / "movie - Text Subs_srts").exists())
         self.assertTrue((work / "srts" / "02_eng.srt").exists())
+
+    def test_pause_drains_inflight_workers_and_checkpoints_every_completed_cue(self):
+        job_id = "job_pause_parallel"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        control = JobControl()
+        lock = threading.Lock()
+        ocr_calls = []
+
+        def fake_ocr(url, png, prompt_tpl, lang_code, lang_name, model=converter.MODEL_NAME):
+            with lock:
+                ocr_calls.append(png)
+            if png == b"cue-0":
+                control.request_pause()
+                return {"text": "Cue zero", "issues": [], "error": ""}
+            time.sleep(0.05)
+            return {"text": f"Text {png.decode()}", "issues": [], "error": ""}
+
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "parallel.mkv"),
+            "options": {"no_mux": True, "workers": 4},
+        }
+        images = [
+            (1000 + i * 1000, 1500 + i * 1000, f"cue-{i}".encode())
+            for i in range(4)
+        ]
+        expected = [(1000 + i * 1000, 0) for i in range(4)]
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], expected)), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=images), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(converter, "_ocr_image", side_effect=fake_ocr):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, control, lambda p, e: None
+            )
+            self.assertEqual(outcome, converter.RunOutcome.STOPPED)
+            checkpoint = converter.read_json(
+                Path(self.config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+            )
+            self.assertEqual(sorted(checkpoint["tracks"]["2"]["cues"]), ["0", "1", "2", "3"])
+            self.assertEqual(len(ocr_calls), 4)
+
+            resumed = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+            self.assertEqual(resumed, converter.RunOutcome.COMPLETED)
+            self.assertEqual(len(ocr_calls), 4)
+            srt_text = (
+                Path(self.config.output_dir) / "parallel_srts" / "02_eng.srt"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Cue zero", srt_text)
+            self.assertIn("Text cue-3", srt_text)
+
+    def test_interrupted_extraction_requires_completion_marker(self):
+        job_id = "job_partial_extract"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text(
+            "timestamp: 00:00:01:000, filepos: 000000000\n", encoding="latin-1"
+        )
+        (work / "02_eng.sub").write_bytes(b"partial")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "partial.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        commands = []
+
+        def fake_run(cmd, control=None, **kwargs):
+            commands.append(cmd)
+            self.assertEqual(cmd[0], self.config.mkvextract_bin)
+            self.assertEqual(cmd[2], "tracks")
+            prefix = Path(cmd[3].split(":", 1)[1])
+            prefix.write_text(
+                "timestamp: 00:00:01:000, filepos: 000000000\n"
+                "timestamp: 00:00:02:000, filepos: 000001000\n",
+                encoding="latin-1",
+            )
+            prefix.with_suffix(".sub").write_bytes(b"full-sub")
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        images = [(1000, 1500, b"one"), (2000, 2500, b"two")]
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=images), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(
+                    converter,
+                    "_ocr_image",
+                    side_effect=lambda *a, **k: {
+                        "text": "Recovered",
+                        "issues": [],
+                        "error": "",
+                    },
+                ), \
+                mock.patch.object(converter, "_run_tool", side_effect=fake_run):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+        self.assertEqual(len(commands), 1)
+        self.assertTrue((work / "02_eng.extracted").is_file())
+        self.assertEqual((work / "02_eng.sub").read_bytes(), b"full-sub")
+        srt_text = (
+            Path(self.config.output_dir) / "partial_srts" / "02_eng.srt"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(srt_text.count("Recovered"), 2)
+
+    def test_unresolved_ocr_issue_fails_instead_of_dropping_cue(self):
+        job_id = "job_bad_cue"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "bad.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], [(1000, 0)])), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=[(1000, 1500, b"cue")]), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(
+                    converter,
+                    "_ocr_image",
+                    return_value={"text": "", "issues": ["request_error"], "error": "down"},
+                ):
+            with self.assertRaisesRegex(RuntimeError, "unresolved OCR"):
+                converter.run_conversion(
+                    job_id, parameters, self.config, JobControl(), lambda p, e: None
+                )
+        checkpoint = converter.read_json(
+            Path(self.config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+        )
+        self.assertEqual(checkpoint["tracks"]["2"]["cues"], {})
+
+    def test_corrupt_checkpoint_is_replaced_and_job_resumes(self):
+        job_id = "job_corrupt_checkpoint"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        checkpoint_path = (
+            Path(self.config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+        )
+        checkpoint_path.parent.mkdir(parents=True)
+        checkpoint_path.write_text("{truncated", encoding="utf-8")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "corrupt.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], [(1000, 0)])), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=[(1000, 1500, b"cue")]), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(
+                    converter,
+                    "_ocr_image",
+                    return_value={"text": "Recovered", "issues": [], "error": ""},
+                ):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+        self.assertEqual(
+            converter.read_json(checkpoint_path)["tracks"]["2"]["cues"]["0"]["text"],
+            "Recovered",
+        )
+
+    def test_no_mux_stop_after_srt_publication_removes_partial_output(self):
+        job_id = "job_no_mux_stop"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        control = JobControl()
+        parameters = {
+            "input": str(self.mkv),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        destination = Path(self.config.output_dir) / "movie - Text Subs_srts"
+        original_publish = converter._publish_srt_dir
+
+        def publish_then_pause(src, dest):
+            original_publish(src, dest)
+            control.request_pause()
+
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], [(1000, 0)])), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=[(1000, 1500, b"cue")]), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(
+                    converter,
+                    "_ocr_image",
+                    return_value={"text": "Hello", "issues": [], "error": ""},
+                ), \
+                mock.patch.object(
+                    converter, "_publish_srt_dir", side_effect=publish_then_pause
+                ):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, control, lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.STOPPED)
+        self.assertFalse(destination.exists())
 
 
 class MuxMovieTests(unittest.TestCase):
@@ -312,6 +539,18 @@ class MuxMovieTests(unittest.TestCase):
                     raise RuntimeError("job failed")
         self.assertTrue(processes[0].terminated)
 
+        processes.clear()
+        control = JobControl()
+        control.request_pause()
+        with mock.patch.object(converter.subprocess, "Popen", FakeProc), \
+                mock.patch.object(converter, "_health", return_value=False):
+            with self.assertRaises(converter._StopConversion):
+                with converter._model_server(
+                    config, self.root / "work", 3, control
+                ):
+                    pass
+        self.assertTrue(processes[0].terminated)
+
     def test_rapidocr_uses_baked_model_directory_and_disables_downloads(self):
         pgsrip = self.root / "pgsrip"
         pgsrip.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -346,6 +585,105 @@ class MuxMovieTests(unittest.TestCase):
         )
         self.assertIn("--no-rapidocr-download", cmd)
 
+    def test_mux_verification_ignores_track_renumbering_after_drop(self):
+        input_info = {
+            "tracks": [
+                {
+                    "id": 0,
+                    "type": "video",
+                    "codec": "AVC",
+                    "properties": {"language": "und", "number": 0},
+                },
+                {
+                    "id": 1,
+                    "type": "subtitles",
+                    "codec": "VobSub",
+                    "properties": {
+                        "language": "eng",
+                        "track_name": "English",
+                        "default_track": True,
+                        "forced_track": False,
+                        "number": 2,
+                    },
+                },
+                {
+                    "id": 2,
+                    "type": "subtitles",
+                    "codec": "VobSub",
+                    "properties": {
+                        "language": "hin",
+                        "default_track": False,
+                        "forced_track": False,
+                        "number": 3,
+                    },
+                },
+                {
+                    "id": 3,
+                    "type": "subtitles",
+                    "codec": "SubRip",
+                    "properties": {
+                        "language": "fra",
+                        "track_name": "French",
+                        "default_track": False,
+                        "forced_track": False,
+                        "number": 4,
+                    },
+                },
+            ]
+        }
+        output_info = {
+            "tracks": [
+                {
+                    "id": 0,
+                    "type": "video",
+                    "codec": "AVC",
+                    "properties": {"language": "und", "number": 0},
+                },
+                {
+                    "id": 1,
+                    "type": "subtitles",
+                    "codec": "SubRip",
+                    "properties": {
+                        "language": "eng",
+                        "track_name": "English",
+                        "default_track": True,
+                        "forced_track": False,
+                        "number": 1,
+                    },
+                },
+                {
+                    "id": 2,
+                    "type": "subtitles",
+                    "codec": "SubRip",
+                    "properties": {
+                        "language": "fra",
+                        "track_name": "French",
+                        "default_track": False,
+                        "forced_track": False,
+                        "number": 3,
+                    },
+                },
+            ]
+        }
+
+        def fake_info(path, config):
+            return output_info if str(path).endswith(".tmp") else input_info
+
+        with mock.patch.object(converter, "mkvmerge_json", side_effect=fake_info), \
+                mock.patch.object(converter.subprocess, "run", side_effect=self._fake_run) as run:
+            result = converter.mux_movie(
+                self.config,
+                "movie",
+                self.src,
+                [{"track_id": 1, "lang": "eng", "srt": str(self.srt)}],
+                self.output,
+                drop_ids={2},
+            )
+        self.assertFalse(result["warnings"])
+        self.assertTrue(self.output.is_file())
+        cmd = run.call_args.args[0]
+        self.assertIn("3", cmd)
+
     def test_publish_srt_dir_refuses_existing_directory(self):
         work = self.root / "work"
         work.mkdir()
@@ -355,6 +693,135 @@ class MuxMovieTests(unittest.TestCase):
         self.assertEqual((dest / "02_eng.srt").read_text(), "x")
         with self.assertRaises(FileExistsError):
             converter._publish_srt_dir(work, dest)
+
+    def test_nocr_cues_parses_numeric_dialogue_and_cleans_temp_dir(self):
+        seconv = self.root / "tools" / "seconv" / "seconv"
+        seconv.parent.mkdir(parents=True)
+        seconv.write_text("#!/bin/sh\n", encoding="utf-8")
+        nocr_db = self.root / "Latin.nocr"
+        nocr_db.write_text("db", encoding="utf-8")
+        config = dataclasses.replace(
+            self.config, seconv_bin=seconv, nocr_db=nocr_db
+        )
+        work = self.root / "nocr-work"
+        work.mkdir()
+        idx = self.root / "track.idx"
+        idx.write_bytes(b"idx")
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            folder = next(
+                arg.split(":", 1)[1]
+                for arg in cmd
+                if arg.startswith("--output-folder:")
+            )
+            Path(folder, "track.srt").write_text(
+                "1\n00:00:01,000 --> 00:00:02,000\n42\n\n"
+                "2\n00:00:03,000 --> 00:00:04,000\nHello\n",
+                encoding="utf-8",
+            )
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(converter.subprocess, "run", side_effect=fake_run):
+            got = converter._nocr_cues(str(idx), str(work), config)
+        self.assertEqual(got, {1000: ["42"], 3000: ["Hello"]})
+        self.assertIn("--ocr-engine:nocr", captured["cmd"])
+        self.assertIn(f"--ocr-db:{nocr_db}", captured["cmd"])
+        self.assertEqual(list(work.iterdir()), [])
+
+        def failing_run(cmd, **kwargs):
+            raise converter.subprocess.CalledProcessError(1, cmd)
+
+        with mock.patch.object(converter.subprocess, "run", side_effect=failing_run):
+            self.assertEqual(converter._nocr_cues(str(idx), str(work), config), {})
+        self.assertEqual(list(work.iterdir()), [])
+        with mock.patch.object(
+            converter, "_run_tool", side_effect=converter._StopConversion
+        ):
+            with self.assertRaises(converter._StopConversion):
+                converter._nocr_cues(
+                    str(idx), str(work), config, JobControl()
+                )
+        self.assertEqual(list(work.iterdir()), [])
+
+    def test_run_tool_stop_terminates_spawned_process(self):
+        control = JobControl()
+        timer = threading.Timer(0.15, control.request_pause)
+        timer.start()
+        started = time.monotonic()
+        try:
+            with self.assertRaises(converter._StopConversion):
+                converter._run_tool(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    control,
+                    capture_output=True,
+                    text=True,
+                )
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_recognize_seconv_builds_command_cleans_temp_and_reports_errors(self):
+        seconv = self.root / "tools" / "seconv" / "seconv"
+        seconv.parent.mkdir(parents=True)
+        seconv.write_text("#!/bin/sh\n", encoding="utf-8")
+        config = dataclasses.replace(self.config, seconv_bin=seconv)
+        work = self.root / "seconv-work"
+        work.mkdir()
+        idx = self.root / "track.idx"
+        idx.write_bytes(b"idx")
+        prompt = self.root / "prompt.txt"
+        prompt.write_text("Prompt", encoding="utf-8")
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            folder = next(
+                arg.split(":", 1)[1]
+                for arg in cmd
+                if arg.startswith("--output-folder:")
+            )
+            Path(folder, "track.srt").write_text(
+                "1\n00:00:01,000 --> 00:00:02,000\nRecovered <i>line</i>\n",
+                encoding="utf-8",
+            )
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(converter.subprocess, "run", side_effect=fake_run):
+            out = converter._recognize_seconv(
+                str(idx),
+                config,
+                config.model_server_url,
+                str(prompt),
+                "en",
+                "English",
+                converter.MODEL_NAME,
+                str(work),
+            )
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["start"], 1000)
+        self.assertEqual(out[0]["text"], "Recovered <i>line</i>")
+        self.assertIn("--ocr-engine:llamacpp", captured["cmd"])
+        self.assertIn(f"--ocr-prompt:{prompt}", captured["cmd"])
+        self.assertEqual(list(work.iterdir()), [])
+
+        def empty_run(cmd, **kwargs):
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(converter.subprocess, "run", side_effect=empty_run):
+            with self.assertRaisesRegex(RuntimeError, "produced 0 SRT"):
+                converter._recognize_seconv(
+                    str(idx),
+                    config,
+                    config.model_server_url,
+                    str(prompt),
+                    "en",
+                    "English",
+                    converter.MODEL_NAME,
+                    str(work),
+                )
+        self.assertEqual(list(work.iterdir()), [])
 
 
 if __name__ == "__main__":

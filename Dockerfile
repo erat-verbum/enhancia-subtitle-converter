@@ -47,7 +47,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app \
-    LD_LIBRARY_PATH="/app/tools/llama.cpp" \
     WORKER_INPUT_DIR=/input \
     WORKER_OUTPUT_DIR=/output \
     WORKER_STATE_DIR=/state
@@ -60,6 +59,7 @@ RUN apt-get update \
         python3-pip \
         python3-venv \
         mkvtoolnix \
+        libfontconfig1 \
         libicu74 \
         libssl3t64 \
         zlib1g \
@@ -69,8 +69,7 @@ RUN python3 -m venv /opt/venv
 
 WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r /tmp/requirements.txt \
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
 COPY enhancia_subtitle_converter /app/enhancia_subtitle_converter
@@ -78,7 +77,9 @@ COPY --from=llama-builder /opt/llama /app/tools/llama.cpp
 
 RUN printf '#!/bin/sh\nexec python -m enhancia_subtitle_converter "$@"\n' \
         > /usr/local/bin/enhancia-subtitle-converter \
-    && chmod +x /usr/local/bin/enhancia-subtitle-converter
+    && chmod +x /usr/local/bin/enhancia-subtitle-converter \
+    && echo /app/tools/llama.cpp > /etc/ld.so.conf.d/llama.conf \
+    && ldconfig
 
 RUN mkdir -p \
         /app/tools/models/qwen3-vl-8b \
@@ -107,6 +108,8 @@ RUN mkdir -p \
         "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/${RAPIDOCR_MODEL_TAG}/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx" \
         -o /app/tools/rapidocr-models/PP-OCRv6_rec_medium.onnx \
     && chmod +x /app/tools/llama.cpp/llama-server /app/tools/seconv/seconv
+
+RUN /opt/venv/bin/python -c "import ctypes; import cv2, numpy, pgsrip, rapidocr; from enhancia_subtitle_converter.config import Config; c = Config(); required = [c.model_path, c.mmproj_path, c.llama_server_bin, c.seconv_bin, c.nocr_db, c.latin_db, c.pgsrip_bin, c.prompt_file]; assert all(p.is_file() for p in required), required; assert c.rapidocr_dir.is_dir() and list(c.rapidocr_dir.glob('*.onnx')), c.rapidocr_dir; ctypes.CDLL(str(c.seconv_bin.parent / 'libSkiaSharp.so')); ctypes.CDLL(str(c.seconv_bin.parent / 'libHarfBuzzSharp.so'))"
 
 VOLUME ["/state"]
 EXPOSE 8080

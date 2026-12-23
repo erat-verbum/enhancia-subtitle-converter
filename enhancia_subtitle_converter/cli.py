@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import http.client
 import json
 import os
 import signal
@@ -41,6 +42,8 @@ def _request(base_url: str, method: str, path: str, payload=None):
         raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"request failed: {exc.reason}") from exc
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise RuntimeError(f"request failed: {exc}") from exc
 
 
 def _parse_csv(value: str | None) -> list[str] | None:
@@ -85,7 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="enhancia-subtitle-converter")
     ap.add_argument(
         "--url",
-        default=os.getenv("WORKER_URL", "http://127.0.0.1:8080"),
+        default=os.getenv("WORKER_URL") or "http://127.0.0.1:8080",
         help="worker API base URL",
     )
     sub = ap.add_subparsers(dest="command", required=True)
@@ -166,7 +169,6 @@ def _run_server(args) -> int:
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
-        manager.shutdown()
         manager.close()
         server.server_close()
     return 0

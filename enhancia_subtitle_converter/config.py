@@ -17,7 +17,8 @@ DEFAULT_PROMPT_FILE = PACKAGE_DIR / "prompts" / "vlm_subtitle.txt"
 
 
 def _env_path(name: str, default: str | os.PathLike) -> Path:
-    return Path(os.getenv(name, str(default)))
+    value = os.getenv(name)
+    return Path(value) if value else Path(default)
 
 
 def _default_tool(env_name: str, binary: str, repo_relative: str) -> Path:

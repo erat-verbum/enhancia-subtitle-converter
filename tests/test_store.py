@@ -157,6 +157,19 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(NotFoundError):
             self.store.delete_job(job["id"])
 
+    def test_two_store_instances_cannot_claim_same_queued_job(self):
+        job = self.store.create_job({"input": "/input/movie.mkv"})
+        other = JobStore(self.config)
+        try:
+            claimed = self.store.claim_queued(job["id"])
+            self.assertEqual(claimed["state"], "running")
+            with self.assertRaises(ConflictError):
+                other.claim_queued(job["id"])
+            with self.assertRaises(ConflictError):
+                other.delete_job(job["id"])
+        finally:
+            other.close()
+
     def test_filesystem_cleanup_keeps_active_and_removes_terminal_orphans(self):
         queued = self.store.create_job({"input": "/input/a.mkv"})
         running = self.store.create_job({"input": "/input/b.mkv"})

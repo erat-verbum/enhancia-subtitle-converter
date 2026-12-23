@@ -1,8 +1,7 @@
 # Failure-cue regression fixtures
 
-Real subtitle cues collected while converting the MKVs under
-`the original source directory` (all nine films / 44 subtitle tracks
-that had at least one testable production failure).
+Real subtitle cues collected while converting the original nine development films
+(44 subtitle tracks that had at least one testable production failure).
 
 Files:
 
@@ -21,10 +20,12 @@ Files:
   `clean_cue()` (`tests/test_text_cleanup.py`).
 - `bitmap_cases.json` + `bitmaps/*.png` (7) — real grayscale VobSub crops:
   - four dense short cues (`HOLMES:`, `Sí.`, `FIN`, `Ekki!`) whose >50% ink
-    coverage triggered the old pixel-majority inversion bug;
-  - one two-line dialogue cue (59 px tall);
-  - one sparse single-line sentence;
-  - one wide cue (530 px) that exercises the no-upscale branch.
+    coverage triggered the old pixel-majority inversion bug; these four are
+    included in the 5,170 harvested failure cues (5,166 JSONL text cases + 4
+    bitmaps);
+  - three additional representative crops (`Castle in the Sky` engine track):
+    one two-line dialogue cue (59 px tall), one sparse single-line sentence,
+    and one wide cue (530 px) that exercises the no-upscale branch.
 - `vobsub/castle_in_the_sky_1986_03_eng_subset.idx` + `.sub` — three real
   VobSub cues from one track, used to test container decoding and cue-subset
   extraction against the matching bitmap fixtures.

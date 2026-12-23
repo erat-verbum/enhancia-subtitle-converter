@@ -5,8 +5,7 @@ on:
     types: [published]
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   test:
@@ -24,6 +23,9 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -43,6 +45,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
             type=ref,event=tag
             type=raw,value=latest,enable=${{ github.event.release.prerelease == false }}
@@ -55,13 +58,16 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=min
       - name: Add image reference to release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }}
+          REPOSITORY: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release view "$TAG" --json body -q .body > /tmp/release-body.md || true
-          printf '\n\nDocker image: `%s`\n' "$IMAGE" >> /tmp/release-body.md
-          gh release edit "$TAG" --notes-file /tmp/release-body.md
+          IMAGE="ghcr.io/$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]'):$TAG"
+          gh release view "$TAG" --json body -q .body > /tmp/release-body.md
+          if ! grep -Fq "\`$IMAGE\`" /tmp/release-body.md; then
+            printf '\n\nDocker image: `%s`\n' "$IMAGE" >> /tmp/release-body.md
+            gh release edit "$TAG" --notes-file /tmp/release-body.md
+          fi

@@ -11,12 +11,15 @@ persists jobs and cue checkpoints in `/state`, and never modifies the source MKV
 
 ```bash
 docker build -t enhancia-subtitle-converter .
-docker run --gpus all -p 8080:8080 \
+docker run --gpus all --stop-timeout 60 -p 8080:8080 \
   -v /path/to/movies:/input:ro \
   -v /path/to/results:/output \
   -v subtitle-state:/state \
   enhancia-subtitle-converter
 ```
+
+`--stop-timeout 60` gives `SIGTERM` time to finish the in-flight cue and checkpoint before Docker
+sends `SIGKILL` (Docker's default grace period is 10 seconds).
 
 The image contains the Qwen3-VL-8B Q8 model, `llama.cpp` (CUDA), Subtitle Edit `seconv`, OCR data,
 `mkvtoolnix`, and Python dependencies. It needs no network access at runtime. The NVIDIA GPU needs
@@ -74,6 +77,8 @@ variables:
 | --- | --- |
 | `WORKER_HOST`, `WORKER_PORT` | `0.0.0.0`, `8080` |
 | `WORKER_INPUT_DIR`, `WORKER_OUTPUT_DIR`, `WORKER_STATE_DIR` | `/input`, `/output`, `/state` |
+| `WORKER_DEFAULT_WORKERS` | `8` (default for `options.workers`) |
+| `WORKER_URL` | `http://127.0.0.1:8080` (CLI API base URL) |
 | `MODEL_SERVER_PORT` | `18080` (loopback only) |
 | `LLAMA_SERVER_BIN`, `SECONV_BIN`, `PGSRIP_BIN` | tool paths under `tools/` |
 | `MODEL_PATH`, `MMPROJ_PATH` | Qwen GGUF paths under `tools/models/qwen3-vl-8b/` |
@@ -102,8 +107,9 @@ Test coverage includes:
 
 - text cleanup, model adapters, validation and formatting (`tests/test_text_cleanup.py`)
 - italic restoration, consensus repair and fallback helpers (`tests/test_converter.py`)
-- 5,170 harvested real failure cues and dense-crop bitmaps (`tests/test_failure_regressions.py`,
-  fixtures in `tests/fixtures/`)
+- 5,170 harvested real failure cues — 5,166 text cases plus four dense-crop bitmaps — and
+  additional bitmap/VobSub fixtures (`tests/test_failure_regressions.py`, fixtures in
+  `tests/fixtures/`)
 - submission validation and track selection (`tests/test_jobspec.py`)
 - SQLite store and orphan cleanup (`tests/test_store.py`)
 - FIFO worker, pause/resume/cancel, shutdown recovery and restart resume (`tests/test_worker.py`)

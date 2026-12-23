@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 import unicodedata
@@ -41,7 +42,6 @@ from .utils import (
 )
 
 MODEL_NAME = "qwen3vl_8b"
-LATIN_ITALIC_ISO = {"en", "es", "fr", "de", "it", "nl", "da", "no", "pt", "sv", "fi", "is"}
 ICE_TRANS = str.maketrans({"þ": "p", "ð": "d", "ô": "d"})
 MAX_CONSENSUS_GROUP = 4
 RETRY_PROMPT = (
@@ -63,35 +63,122 @@ def _load_media_deps():
         ) from exc
     return cv2, numpy, vobsub
 
-LANG_NAMES = {
-    "eng": "English", "en": "English",
-    "spa": "Spanish", "es": "Spanish",
-    "fre": "French", "fra": "French", "fr": "French",
-    "ger": "German", "deu": "German", "de": "German",
-    "ita": "Italian", "it": "Italian",
-    "dut": "Dutch", "nld": "Dutch", "nl": "Dutch",
-    "dan": "Danish", "da": "Danish",
-    "nor": "Norwegian", "no": "Norwegian",
-    "por": "Portuguese", "pt": "Portuguese",
-    "swe": "Swedish", "sv": "Swedish",
-    "fin": "Finnish", "fi": "Finnish",
-    "ice": "Icelandic", "isl": "Icelandic", "is": "Icelandic",
-    "ell": "Greek", "gre": "Greek", "el": "Greek",
-    "hin": "Hindi", "hi": "Hindi",
-    "ara": "Arabic", "ar": "Arabic",
-    "jpn": "Japanese", "ja": "Japanese",
-}
-ISO_CODES = {
-    "eng": "en", "spa": "es", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de",
-    "ita": "it", "dut": "nl", "nld": "nl", "dan": "da", "nor": "no", "por": "pt",
-    "swe": "sv", "fin": "fi", "ice": "is", "isl": "is", "ell": "el", "gre": "el",
-    "hin": "hi", "ara": "ar", "jpn": "ja",
-}
-WESTERN_LANGS = {
-    "eng", "en", "spa", "es", "fre", "fra", "fr", "ger", "deu", "de",
-    "ita", "it", "dut", "nld", "nl", "dan", "da", "nor", "no", "por", "pt",
-    "swe", "sv", "fin", "fi", "ice", "isl", "is", "ell", "gre", "el",
-}
+# Latin- and Greek-script languages covered by default ("Western" scope).
+# Each entry: (display name, ISO 639-1 code or None, ISO 639-2/3 aliases).
+_LATIN_GREEK_LANGUAGES = [
+    ("Afrikaans", "af", ("afr",)),
+    ("Albanian", "sq", ("sqi", "alb")),
+    ("Aragonese", "an", ("arg",)),
+    ("Asturian", None, ("ast",)),
+    ("Basque", "eu", ("eus", "baq")),
+    ("Bosnian", "bs", ("bos",)),
+    ("Breton", "br", ("bre",)),
+    ("Catalan", "ca", ("cat",)),
+    ("Cebuano", None, ("ceb",)),
+    ("Corsican", "co", ("cos",)),
+    ("Croatian", "hr", ("hrv",)),
+    ("Czech", "cs", ("ces", "cze")),
+    ("Danish", "da", ("dan",)),
+    ("Dutch", "nl", ("nld", "dut")),
+    ("English", "en", ("eng",)),
+    ("Esperanto", "eo", ("epo",)),
+    ("Estonian", "et", ("est",)),
+    ("Faroese", "fo", ("fao",)),
+    ("Filipino", None, ("fil",)),
+    ("Finnish", "fi", ("fin",)),
+    ("French", "fr", ("fra", "fre")),
+    ("Frisian", "fy", ("fry",)),
+    ("Galician", "gl", ("glg",)),
+    ("German", "de", ("deu", "ger")),
+    ("Greek", "el", ("ell", "gre")),
+    ("Hausa", "ha", ("hau",)),
+    ("Hawaiian", None, ("haw",)),
+    ("Hungarian", "hu", ("hun",)),
+    ("Icelandic", "is", ("isl", "ice")),
+    ("Ido", "io", ("ido",)),
+    ("Indonesian", "id", ("ind",)),
+    ("Interlingua", "ia", ("ina",)),
+    ("Irish", "ga", ("gle",)),
+    ("Italian", "it", ("ita",)),
+    ("Javanese", "jv", ("jav",)),
+    ("Latin", "la", ("lat",)),
+    ("Latvian", "lv", ("lav",)),
+    ("Lithuanian", "lt", ("lit",)),
+    ("Luxembourgish", "lb", ("ltz",)),
+    ("Malay", "ms", ("msa", "may")),
+    ("Maltese", "mt", ("mlt",)),
+    ("Maori", "mi", ("mri", "mao")),
+    ("Norwegian", "no", ("nor",)),
+    ("Norwegian Bokmål", "nb", ("nob",)),
+    ("Norwegian Nynorsk", "nn", ("nno",)),
+    ("Occitan", "oc", ("oci",)),
+    ("Polish", "pl", ("pol",)),
+    ("Portuguese", "pt", ("por",)),
+    ("Romanian", "ro", ("ron", "rum")),
+    ("Romansh", "rm", ("roh",)),
+    ("Samoan", "sm", ("smo",)),
+    ("Sardinian", "sc", ("srd",)),
+    ("Scottish Gaelic", "gd", ("gla",)),
+    ("Slovak", "sk", ("slk", "slo")),
+    ("Slovenian", "sl", ("slv",)),
+    ("Somali", "so", ("som",)),
+    ("Spanish", "es", ("spa",)),
+    ("Swahili", "sw", ("swa",)),
+    ("Swedish", "sv", ("swe",)),
+    ("Tagalog", "tl", ("tgl",)),
+    ("Turkish", "tr", ("tur",)),
+    ("Vietnamese", "vi", ("vie",)),
+    ("Welsh", "cy", ("cym", "wel")),
+    ("Wolof", "wo", ("wol",)),
+    ("Xhosa", "xh", ("xho",)),
+    ("Yoruba", "yo", ("yor",)),
+    ("Zulu", "zu", ("zul",)),
+]
+
+# Non-Western languages kept here for names/all_languages conversions.
+_OTHER_LANGUAGES = [
+    ("Arabic", "ar", ("ara",)),
+    ("Bengali", "bn", ("ben",)),
+    ("Bulgarian", "bg", ("bul",)),
+    ("Chinese", "zh", ("zho", "chi")),
+    ("Hebrew", "he", ("heb",)),
+    ("Hindi", "hi", ("hin",)),
+    ("Japanese", "ja", ("jpn",)),
+    ("Korean", "ko", ("kor",)),
+    ("Persian", "fa", ("fas", "per")),
+    ("Russian", "ru", ("rus",)),
+    ("Thai", "th", ("tha",)),
+    ("Ukrainian", "uk", ("ukr",)),
+    ("Urdu", "ur", ("urd",)),
+]
+
+
+def _build_language_tables():
+    lang_names = {"": "Undetermined", "und": "Undetermined"}
+    iso_codes = {}
+    western = set()
+    latin_italic = set()
+    for name, iso2, codes in _LATIN_GREEK_LANGUAGES:
+        canonical = iso2 or codes[0]
+        for code in codes:
+            lang_names[code] = name
+            iso_codes[code] = canonical
+            western.add(code)
+        if iso2:
+            lang_names[iso2] = name
+            iso_codes[iso2] = canonical
+            western.add(iso2)
+        if canonical != "el":
+            latin_italic.add(canonical)
+    for name, iso2, codes in _OTHER_LANGUAGES:
+        canonical = iso2 or codes[0]
+        for code in codes + ((iso2,) if iso2 else ()):
+            lang_names[code] = name
+            iso_codes[code] = canonical
+    return lang_names, iso_codes, western, latin_italic
+
+
+LANG_NAMES, ISO_CODES, WESTERN_LANGS, LATIN_ITALIC_ISO = _build_language_tables()
 
 
 def _log(msg: str) -> None:
@@ -100,6 +187,11 @@ def _log(msg: str) -> None:
 
 def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_") or "movie"
+
+
+def _safe_filename_part(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", str(value)).strip("._")
+    return cleaned or "und"
 
 
 def _lang_name(code: str) -> str:
@@ -278,7 +370,9 @@ def _restore_italics_text(text: str, nocr_lines, lang_iso: str) -> str:
 
 
 def _is_western_lang(code: str | None) -> bool:
-    return (code or "").lower() in WESTERN_LANGS
+    c = (code or "").strip().lower()
+    # Unknown/undetermined tracks are kept rather than silently dropped.
+    return c in ("", "und", "unknown") or c in WESTERN_LANGS
 
 
 def _replacement_track_name(track: dict) -> str:
@@ -311,6 +405,83 @@ def mkvmerge_json(path, config: Config) -> dict:
 
 class _StopConversion(Exception):
     """Internal signal: a stop was requested at a safe boundary."""
+
+
+def _stop_process_group(proc) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if proc.poll() is not None:
+            break
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            proc.wait(timeout=5)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    with contextlib.suppress(Exception):
+        proc.communicate(timeout=1)
+
+
+def _run_tool(
+    cmd,
+    control: JobControl | None = None,
+    *,
+    check: bool = True,
+    capture_output: bool = False,
+    text: bool = False,
+    cwd: str | None = None,
+    stdout=None,
+    stderr=None,
+):
+    """Run a subprocess, aborting its process group when JobControl requests stop."""
+    if control is not None and control.stop_requested:
+        raise _StopConversion()
+    if control is None:
+        kwargs = {}
+        if cwd is not None:
+            kwargs["cwd"] = cwd
+        if check:
+            kwargs["check"] = True
+        if capture_output:
+            kwargs["capture_output"] = True
+        else:
+            if stdout is not None:
+                kwargs["stdout"] = stdout
+            if stderr is not None:
+                kwargs["stderr"] = stderr
+        if text:
+            kwargs["text"] = True
+        return subprocess.run(cmd, **kwargs)
+    out_arg = subprocess.PIPE if capture_output else stdout
+    err_arg = subprocess.PIPE if capture_output else stderr
+    proc = subprocess.Popen(
+        cmd,
+        stdout=out_arg,
+        stderr=err_arg,
+        text=text,
+        cwd=cwd,
+        start_new_session=True,
+    )
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                if control.stop_requested:
+                    _stop_process_group(proc)
+                    raise _StopConversion()
+        if check and proc.returncode != 0:
+            raise subprocess.CalledProcessError(
+                proc.returncode, cmd, output=out, stderr=err
+            )
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    except BaseException:
+        if proc.poll() is None:
+            _stop_process_group(proc)
+        raise
 
 
 def mux_movie(
@@ -402,7 +573,9 @@ def mux_movie(
             f"muxing {slug} -> {output_path} ({len(repl)} subtitle tracks replaced, "
             f"{len(dropped)} dropped)"
         )
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = _run_tool(
+            cmd, control, check=False, capture_output=True, text=True
+        )
         if p.returncode not in (0, 1):
             raise RuntimeError(
                 f"mkvmerge failed ({p.returncode}):\n{p.stderr[-2000:]}\n{p.stdout[-1000:]}"
@@ -446,7 +619,6 @@ def mux_movie(
                     "default_track",
                     "forced_track",
                     "track_name",
-                    "number",
                 ):
                     if op.get(key) != np_.get(key):
                         problems.append(
@@ -487,7 +659,7 @@ def _health(url: str, timeout: float = 2.0) -> bool:
 
 
 @contextlib.contextmanager
-def _model_server(config: Config, work_dir, workers: int):
+def _model_server(config: Config, work_dir, workers: int, control: JobControl | None = None):
     """Start the local llama-server for active OCR work and stop it on exit."""
     for label, path in (
         ("llama-server", config.llama_server_bin),
@@ -523,31 +695,34 @@ def _model_server(config: Config, work_dir, workers: int):
         f"starting llama-server on {config.model_server_host}:{config.model_server_port} "
         f"({Path(config.model_path).name} + {Path(config.mmproj_path).name}) ..."
     )
-    log_f = open(log_path, "ab")
-    proc = subprocess.Popen(
-        cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True
-    )
-    try:
-        deadline = time.time() + 180
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(
-                    f"llama-server exited ({proc.returncode}); see {log_path}"
-                )
-            if _health(url):
-                yield
-                return
-            time.sleep(0.5)
-        raise RuntimeError(f"llama-server did not become healthy within 180 s; see {log_path}")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-        log_f.close()
+    with open(log_path, "ab") as log_f:
+        proc = subprocess.Popen(
+            cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        try:
+            deadline = time.time() + 180
+            while time.time() < deadline:
+                if control is not None and control.stop_requested:
+                    raise _StopConversion()
+                if proc.poll() is not None:
+                    raise RuntimeError(
+                        f"llama-server exited ({proc.returncode}); see {log_path}"
+                    )
+                if _health(url):
+                    yield
+                    return
+                time.sleep(0.25)
+            raise RuntimeError(
+                f"llama-server did not become healthy within 180 s; see {log_path}"
+            )
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 # ---------------------------------------------------------------------------
@@ -700,11 +875,14 @@ TS_RE = re.compile(r"^(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\
 
 
 def _parse_srt_keep_tags(path: str):
-    raw = open(path, encoding="utf-8-sig", errors="replace").read().replace("\r\n", "\n")
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        raw = f.read().replace("\r\n", "\n")
+    lines = raw.split("\n")
     cues = []
     cur = None
-    for line in raw.split("\n"):
-        m = TS_RE.match(line.strip())
+    for i, raw_line in enumerate(lines):
+        line = raw_line.strip()
+        m = TS_RE.match(line)
         if m:
             if cur:
                 cues.append(cur)
@@ -712,16 +890,27 @@ def _parse_srt_keep_tags(path: str):
             start = g[0] * 3600000 + g[1] * 60000 + g[2] * 1000 + g[3]
             end = g[4] * 3600000 + g[5] * 60000 + g[6] * 1000 + g[7]
             cur = {"start": start, "end": end, "lines": []}
-        elif cur is not None:
-            s = line.strip()
-            if s and not s.isdigit():
-                cur["lines"].append(s)
+        elif cur is not None and line:
+            # Only skip a numeric sequence line when it sits immediately
+            # before the next timestamp; numeric-only dialogue must survive.
+            if (
+                line.isdigit()
+                and i + 1 < len(lines)
+                and TS_RE.match(lines[i + 1].strip())
+            ):
+                continue
+            cur["lines"].append(line)
     if cur:
         cues.append(cur)
     return [{"start": c["start"], "end": c["end"], "text": "\n".join(c["lines"])} for c in cues]
 
 
-def _nocr_cues(idx_path: str, work_dir: str, config: Config):
+def _nocr_cues(
+    idx_path: str,
+    work_dir: str,
+    config: Config,
+    control: JobControl | None = None,
+):
     """Run Subtitle Edit nOCR quickly to obtain word-level italic flags."""
     seconv = Path(config.seconv_bin)
     nocr_db = Path(config.nocr_db)
@@ -739,8 +928,9 @@ def _nocr_cues(idx_path: str, work_dir: str, config: Config):
         f"--output-folder:{tmp}",
     ]
     try:
-        subprocess.run(
+        _run_tool(
             cmd,
+            control,
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -753,9 +943,13 @@ def _nocr_cues(idx_path: str, work_dir: str, config: Config):
             c["start"]: c["text"].split("\n")
             for c in _parse_srt_keep_tags(srts[0])
         }
+    except _StopConversion:
+        raise
     except Exception as exc:  # noqa: BLE001
         _log(f"  WARN nOCR italic pass failed: {exc}")
         return {}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _recognize_seconv(
@@ -767,6 +961,7 @@ def _recognize_seconv(
     lang_name: str,
     model: str,
     work_dir: str,
+    control: JobControl | None = None,
 ):
     seconv = Path(config.seconv_bin)
     tmp = os.path.join(work_dir, "seconv_" + uuid.uuid4().hex[:10])
@@ -783,53 +978,39 @@ def _recognize_seconv(
     ]
     if prompt_file and os.path.exists(prompt_file):
         args.append(f"--ocr-prompt:{prompt_file}")
-    subprocess.run(
-        args,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=str(seconv.resolve().parent.parent.parent),
-    )
-    srts = glob.glob(os.path.join(tmp, "*.srt"))
-    if len(srts) != 1:
-        raise RuntimeError(f"seconv produced {len(srts)} SRT files")
-    raw_cues = _parse_srt_keep_tags(srts[0])
-    out = []
-    for cue in raw_cues:
-        res = clean_cue(model, cue["text"], lang=lang_code)
-        out.append(
-            {
-                "start": cue["start"],
-                "end": cue["end"],
-                "text": res.text,
-                "issues": list(res.issues),
-                "error": "",
-            }
+    try:
+        _run_tool(
+            args,
+            control,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(seconv.resolve().parent.parent.parent),
         )
-    return out
+        srts = glob.glob(os.path.join(tmp, "*.srt"))
+        if len(srts) != 1:
+            raise RuntimeError(f"seconv produced {len(srts)} SRT files")
+        raw_cues = _parse_srt_keep_tags(srts[0])
+        out = []
+        for cue in raw_cues:
+            res = clean_cue(model, cue["text"], lang=lang_code)
+            out.append(
+                {
+                    "start": cue["start"],
+                    "end": cue["end"],
+                    "text": res.text,
+                    "issues": list(res.issues),
+                    "error": "",
+                }
+            )
+        return out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
 # SRT + movie processing
 # ---------------------------------------------------------------------------
-
-def _align_cue_starts(cues, expected_entries, label: str) -> None:
-    """Align decoded/seconv cue starts to the source index, preserving durations."""
-    if len(cues) != len(expected_entries):
-        raise RuntimeError(
-            f"{label}: decoded {len(cues)} cues but source index has "
-            f"{len(expected_entries)}"
-        )
-    for c, (exp_start, _) in zip(cues, expected_entries):
-        delta = exp_start - c["start"]
-        if abs(delta) > 10:
-            raise RuntimeError(
-                f"{label}: cue timestamp mismatch {c['start']} vs {exp_start}"
-            )
-        if delta:
-            c["start"] = exp_start
-            c["end"] += delta
-
 
 def _fallback_invalid_text(text: str, nocr_lines, lang_iso: str):
     """Use a validated nOCR transcription when model text still fails validation."""
@@ -855,7 +1036,13 @@ def _word_spans(text: str):
     return [(m.start(), m.end(), m.group(0)) for m in TOKEN_RE.finditer(masked)]
 
 
-def _rapidocr_cues(idx_path: str, sub_path: str, work_dir: str, config: Config):
+def _rapidocr_cues(
+    idx_path: str,
+    sub_path: str,
+    work_dir: str,
+    config: Config,
+    control: JobControl | None = None,
+):
     """Run the CPU RapidOCR engine on one VobSub track for consensus checking."""
     pgsrip = Path(config.pgsrip_bin)
     if not pgsrip.exists():
@@ -881,7 +1068,9 @@ def _rapidocr_cues(idx_path: str, sub_path: str, work_dir: str, config: Config):
             str(config.rapidocr_dir),
             "--no-rapidocr-download",
         ]
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = _run_tool(
+            cmd, control, check=False, capture_output=True, text=True
+        )
         if p.returncode != 0:
             _log(
                 f"  WARN RapidOCR consensus pass failed: "
@@ -895,6 +1084,8 @@ def _rapidocr_cues(idx_path: str, sub_path: str, work_dir: str, config: Config):
             c["start"]: c["text"].split("\n")
             for c in _parse_srt_keep_tags(srts[0])
         }
+    except _StopConversion:
+        raise
     except Exception as exc:  # noqa: BLE001
         _log(f"  WARN RapidOCR consensus pass failed: {exc}")
         return {}
@@ -925,7 +1116,11 @@ def _confusable_skip(qj: str, rj: str, nj: str, lang_iso: str) -> bool:
             return True
         # Internal I/l differences are only trusted when nOCR supports the
         # exact same letters at every changed position.
-        if any(nj[i] != rj[i] for i in diffs if qj[i] in il and rj[i] in il):
+        if any(
+            i >= len(nj) or nj[i] != rj[i]
+            for i in diffs
+            if qj[i] in il and rj[i] in il
+        ):
             return True
     for i in diffs:
         pair = {qj[i], rj[i]}
@@ -1217,7 +1412,10 @@ def _assign_images_to_entries(images, expected_entries):
 class _Checkpoint:
     def __init__(self, path: Path, job_id: str):
         self.path = path
-        data = read_json(path)
+        try:
+            data = read_json(path)
+        except (OSError, ValueError, TypeError):
+            data = None
         if (
             not isinstance(data, dict)
             or data.get("version") != 1
@@ -1284,8 +1482,15 @@ def _finalize_cue(
         if not options.no_consensus and rapid_by_start and nocr_by_start:
             _repair_from_consensus([cue], rapid_by_start, nocr_by_start, iso)
             cue["issues"] = list(validate_subtitle_text(cue["text"], lang=iso))
-        return cue
-    return {"start": start, "end": end, "text": text, "issues": issues}
+        result = cue
+    else:
+        result = {"start": start, "end": end, "text": text, "issues": issues}
+    if result["issues"]:
+        raise RuntimeError(
+            f"unresolved OCR validation issues for cue {start}-{end}: "
+            + ", ".join(result["issues"])
+        )
+    return result
 
 
 def _publish_srt_dir(srt_work_dir: Path, destination: Path) -> None:
@@ -1300,6 +1505,52 @@ def _publish_srt_dir(srt_work_dir: Path, destination: Path) -> None:
         os.rename(tmp, destination)
     except BaseException:
         remove_path(tmp)
+        raise
+
+
+def _extract_vobsub_track(
+    track_id: int,
+    input_path: Path,
+    idx_path: Path,
+    sub_path: Path,
+    config: Config,
+    control: JobControl | None = None,
+) -> None:
+    """Extract a VobSub pair atomically; resume trusts only a completed marker."""
+    marker = idx_path.with_suffix(".extracted")
+    if idx_path.is_file() and sub_path.is_file() and marker.is_file():
+        return
+    remove_path(idx_path)
+    remove_path(sub_path)
+    remove_path(marker)
+    tmp_idx = idx_path.with_name(f".{idx_path.stem}.{uuid.uuid4().hex[:8]}.idx")
+    tmp_sub = tmp_idx.with_suffix(".sub")
+    try:
+        _run_tool(
+            [
+                config.mkvextract_bin,
+                str(input_path),
+                "tracks",
+                f"{track_id}:{tmp_idx}",
+            ],
+            control,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        if not (tmp_idx.is_file() and tmp_sub.is_file()):
+            raise RuntimeError(
+                f"mkvextract did not produce VobSub pair for track {track_id}"
+            )
+        os.replace(tmp_idx, idx_path)
+        os.replace(tmp_sub, sub_path)
+        write_text_atomic(marker, "ok\n")
+    except BaseException:
+        remove_path(tmp_idx)
+        remove_path(tmp_sub)
+        remove_path(idx_path)
+        remove_path(sub_path)
+        remove_path(marker)
         raise
 
 
@@ -1365,35 +1616,40 @@ def run_conversion(
         save_progress()
         return RunOutcome.STOPPED
 
-    slug = _slugify(resolved.input_path.parent.name or resolved.input_path.stem)
+    slug = _slugify(resolved.input_path.stem)
     plans = []
     total_cues = 0
     for track in selected:
+        if stopped():
+            save_progress()
+            return RunOutcome.STOPPED
         tid = track["id"]
         props = track["properties"]
         lang = props.get("language", "und") or "und"
         iso = _iso_code(lang)
-        idx_path = work_dir / f"{tid:02d}_{lang}.idx"
+        file_lang = _safe_filename_part(lang)
+        idx_path = work_dir / f"{tid:02d}_{file_lang}.idx"
         sub_path = idx_path.with_suffix(".sub")
-        if not (idx_path.exists() and sub_path.exists()):
+        if not (
+            idx_path.is_file()
+            and sub_path.is_file()
+            and idx_path.with_suffix(".extracted").is_file()
+        ):
             _log(f"[{slug}] extracting track {tid} ({lang}) ...")
-            subprocess.run(
-                [
-                    config.mkvextract_bin,
-                    str(resolved.input_path),
-                    "tracks",
-                    f"{tid}:{idx_path}",
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-            )
+            try:
+                _extract_vobsub_track(
+                    tid, resolved.input_path, idx_path, sub_path, config, control
+                )
+            except _StopConversion:
+                save_progress()
+                return RunOutcome.STOPPED
         _header, expected = _read_idx_entries(str(idx_path))
         plans.append(
             {
                 "track": track,
                 "tid": tid,
                 "lang": lang,
+                "file_lang": file_lang,
                 "iso": iso,
                 "idx_path": idx_path,
                 "sub_path": sub_path,
@@ -1419,7 +1675,7 @@ def run_conversion(
         nonlocal model_started
         if not model_started:
             server_stack.enter_context(
-                _model_server(config, work_dir, options.workers)
+                _model_server(config, work_dir, options.workers, control)
             )
             model_started = True
 
@@ -1430,6 +1686,7 @@ def run_conversion(
                 return RunOutcome.STOPPED
             tid = plan["tid"]
             lang = plan["lang"]
+            file_lang = plan["file_lang"]
             iso = plan["iso"]
             expected = plan["expected"]
             label = f"{slug}/{tid:02d}_{lang}"
@@ -1442,7 +1699,9 @@ def run_conversion(
                 not options.no_nocr_italics or not options.no_consensus
             ):
                 if not ts["nocr_done"]:
-                    nocr_map = _nocr_cues(str(plan["idx_path"]), str(work_dir), config)
+                    nocr_map = _nocr_cues(
+                        str(plan["idx_path"]), str(work_dir), config, control
+                    )
                     matched = _match_nocr_lines(nocr_map, starts)
                     ts["nocr"] = {str(k): v for k, v in matched.items()}
                     ts["nocr_done"] = True
@@ -1452,7 +1711,11 @@ def run_conversion(
                         return RunOutcome.STOPPED
                 if not ts["rapid_done"] and not options.no_consensus:
                     rapid_map = _rapidocr_cues(
-                        str(plan["idx_path"]), str(plan["sub_path"]), str(work_dir), config
+                        str(plan["idx_path"]),
+                        str(plan["sub_path"]),
+                        str(work_dir),
+                        config,
+                        control,
                     )
                     matched = _match_nocr_lines(rapid_map, starts, tolerance=10)
                     ts["rapid"] = {str(k): v for k, v in matched.items()}
@@ -1461,12 +1724,10 @@ def run_conversion(
                     save_progress()
                     if stopped():
                         return RunOutcome.STOPPED
-                if not options.no_consensus and not ts["rapid_done"]:
-                    ts["rapid_done"] = True
 
             done = {int(k) for k in ts["cues"]}
             pending_indices = [i for i in range(len(expected)) if i not in done]
-            srt_path = srt_work_dir / f"{tid:02d}_{lang}.srt"
+            srt_path = srt_work_dir / f"{tid:02d}_{file_lang}.srt"
             if pending_indices:
                 images = _read_vobsub_images(
                     str(plan["idx_path"]), str(plan["sub_path"])
@@ -1498,7 +1759,12 @@ def run_conversion(
                     queue = iter(pending_images)
                     try:
                         while True:
-                            if not stopped():
+                            if (
+                                control.cancel_requested
+                                or control.shutdown_requested
+                            ):
+                                break
+                            if not control.pause_requested:
                                 while len(inflight) < options.workers:
                                     try:
                                         index = next(queue)
@@ -1508,7 +1774,9 @@ def run_conversion(
                             if not inflight:
                                 break
                             done_futs, _ = wait(
-                                list(inflight), return_when=FIRST_COMPLETED
+                                list(inflight),
+                                timeout=0.1,
+                                return_when=FIRST_COMPLETED,
                             )
                             for future in done_futs:
                                 index = inflight.pop(future)
@@ -1538,33 +1806,43 @@ def run_conversion(
                                 ts["cues"][str(index)] = cue
                                 _write_srt(srt_path, _track_cues(ts))
                                 save_progress()
-                            if stopped():
-                                break
                     finally:
-                        executor.shutdown(wait=True)
+                        if control.cancel_requested or control.shutdown_requested:
+                            for future in inflight:
+                                future.cancel()
+                            executor.shutdown(wait=False, cancel_futures=True)
+                        else:
+                            executor.shutdown(wait=True)
                     if stopped():
+                        save_progress()
                         return RunOutcome.STOPPED
 
                 if pending_missing and not stopped():
                     _log(
                         f"[{label}] recovering {len(pending_missing)} cues via seconv ..."
                     )
-                    subset_idx = _write_idx_subset(
-                        str(plan["idx_path"]),
-                        pending_missing,
-                        str(work_dir),
-                        f"{tid:02d}_{lang}",
-                    )
-                    extra = _recognize_seconv(
-                        subset_idx,
-                        config,
-                        config.model_server_url,
-                        str(config.prompt_file),
-                        iso,
-                        _lang_name(lang),
-                        MODEL_NAME,
-                        str(work_dir),
-                    )
+                    subset_dir = work_dir / f"subset_{uuid.uuid4().hex[:10]}"
+                    subset_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        subset_idx = _write_idx_subset(
+                            str(plan["idx_path"]),
+                            pending_missing,
+                            str(subset_dir),
+                            f"{tid:02d}_{file_lang}",
+                        )
+                        extra = _recognize_seconv(
+                            subset_idx,
+                            config,
+                            config.model_server_url,
+                            str(config.prompt_file),
+                            iso,
+                            _lang_name(lang),
+                            MODEL_NAME,
+                            str(work_dir),
+                            control,
+                        )
+                    finally:
+                        remove_path(subset_dir)
                     extra.sort(key=lambda c: c["start"])
                     if len(extra) != len(pending_missing):
                         raise RuntimeError(
@@ -1590,15 +1868,14 @@ def run_conversion(
                         _write_srt(srt_path, _track_cues(ts))
                         save_progress()
                     if stopped():
+                        save_progress()
                         return RunOutcome.STOPPED
                 if len(ts["cues"]) != len(expected):
                     raise RuntimeError(
                         f"{label}: completed {len(ts['cues'])}/{len(expected)} cues"
                     )
             _write_srt(srt_path, _track_cues(ts))
-            records.append(
-                {"track_id": tid, "lang": lang, "srt": str(srt_path), "mkv": str(resolved.input_path)}
-            )
+            records.append({"track_id": tid, "lang": lang, "srt": str(srt_path)})
             if stopped():
                 save_progress()
                 return RunOutcome.STOPPED
@@ -1614,6 +1891,8 @@ def run_conversion(
                     raise _StopConversion()
                 _publish_srt_dir(srt_work_dir, resolved.srt_dir)
                 published_srt = resolved.srt_dir
+                if stopped():
+                    raise _StopConversion()
             if not options.no_mux:
                 mux_movie(
                     config,
@@ -1630,6 +1909,7 @@ def run_conversion(
             raise
         return RunOutcome.COMPLETED
     except _StopConversion:
+        save_progress()
         return RunOutcome.STOPPED
     finally:
         server_stack.close()

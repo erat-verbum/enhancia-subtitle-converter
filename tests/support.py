@@ -10,6 +10,18 @@ from enhancia_subtitle_converter.converter import RunOutcome
 from enhancia_subtitle_converter.utils import read_json, write_json_atomic
 
 
+def require_media_deps(testcase):
+    """Import cv2/numpy, skipping only when those packages are not installed."""
+    import importlib.util
+
+    if importlib.util.find_spec("cv2") is None or importlib.util.find_spec("numpy") is None:
+        testcase.skipTest("cv2/numpy media dependencies are not installed")
+    import cv2
+    import numpy
+
+    return cv2, numpy
+
+
 def make_config(root: Path, **overrides) -> Config:
     input_dir = root / "input"
     output_dir = root / "output"
