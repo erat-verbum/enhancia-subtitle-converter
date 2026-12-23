@@ -1,0 +1,1 @@
+Transcribe the subtitle text in this image exactly as written. Reply with the transcription only, no commentary. Preserve the line breaks of the image. Wrap italicized text in <i>...</i> tags. The language is {language}.

@@ -1,0 +1,25 @@
+# Failure-cue regression fixtures
+
+Real subtitle cues collected while converting the MKVs under
+`the original source directory` (all nine films / 44 subtitle tracks
+that had at least one testable production failure).
+
+Files:
+
+- `consensus_cases.jsonl` (531) — Qwen/RapidOCR/nOCR cue triples where the
+  production consensus repair changes the Qwen spelling to the expected text.
+  Includes every verified repair from the two Sherlock films plus verified
+  RapidOCR/nOCR consensus fixes from the other seven films.
+- `italic_cases.jsonl` (2,635) — cues whose italics were lost by primary OCR and
+  restored from real nOCR word-level tags.
+- `format_cases.jsonl` (1,998) — raw Qwen cues that needed production line
+  wrapping, dialogue-dash spacing, or semantic line-break cleanup.
+- `fallback_cases.jsonl` (2) — invalid OCR outputs recovered through the
+  validated nOCR fallback (Pacific Rim Swedish and Finnish).
+- `bitmap_cases.json` + `bitmaps/*.png` (4) — actual tightly cropped VobSub
+  bitmaps (`HOLMES:`, `Sí.`, `FIN`, `Ekki!`) whose ink coverage is dense enough
+  that the old `>50%` pixel-majority rule inverted them.
+
+Each JSONL line records the movie slug, track, ISO language, cue start time in
+milliseconds, production input(s), and expected output. The regression runner is
+`tests/test_failure_regressions.py`.

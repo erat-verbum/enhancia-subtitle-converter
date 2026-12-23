@@ -1,0 +1,120 @@
+# enhancia-subtitle-converter
+
+Dockerized single-GPU worker that converts bitmap VobSub subtitle tracks in an MKV to text and
+muxes a new MKV with text subtitle tracks. It runs one job at a time, supports pause/resume/cancel,
+persists jobs and cue checkpoints in `/state`, and never modifies the source MKV.
+
+- Product requirements: [`REQUIREMENTS.md`](REQUIREMENTS.md)
+- Contributor / agent guide: [`AGENTS.md`](AGENTS.md)
+
+## Run the worker
+
+```bash
+docker build -t enhancia-subtitle-converter .
+docker run --gpus all -p 8080:8080 \
+  -v /path/to/movies:/input:ro \
+  -v /path/to/results:/output \
+  -v subtitle-state:/state \
+  enhancia-subtitle-converter
+```
+
+The image contains the Qwen3-VL-8B Q8 model, `llama.cpp` (CUDA), Subtitle Edit `seconv`, OCR data,
+`mkvtoolnix`, and Python dependencies. It needs no network access at runtime. The NVIDIA GPU needs
+roughly 12 GB VRAM; model memory is released whenever no job is actively converting.
+
+Defaults: API on `0.0.0.0:8080`; inputs under `/input` (read-only); outputs under `/output`;
+SQLite database, checkpoints and work files under `/state`.
+
+## Control API
+
+```bash
+curl http://localhost:8080/health
+
+curl -X POST http://localhost:8080/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"/input/Sherlock Holmes (2009).mkv"}'
+
+curl http://localhost:8080/jobs
+curl http://localhost:8080/jobs/<job-id>
+curl -X POST http://localhost:8080/jobs/<job-id>/pause
+curl -X POST http://localhost:8080/jobs/<job-id>/resume
+curl -X POST http://localhost:8080/jobs/<job-id>/cancel
+curl -X DELETE http://localhost:8080/jobs/<job-id>
+```
+
+By default a job writes only `<output stem>.mkv` (or
+`/output/<input stem> - Text Subs.mkv`). SRT files are temporary unless `save_srts` is true, or
+`no_mux` is true (SRT-only job). See `REQUIREMENTS.md` for the full job record, options and error
+semantics.
+
+## CLI
+
+The image ships `enhancia-subtitle-converter`, a thin JSON client for the local API:
+
+```bash
+enhancia-subtitle-converter --url http://127.0.0.1:8080 submit \
+  "/input/movie.mkv" --langs eng,spa --workers 8
+enhancia-subtitle-converter list
+enhancia-subtitle-converter status <job-id>
+enhancia-subtitle-converter pause <job-id>
+enhancia-subtitle-converter resume <job-id>
+enhancia-subtitle-converter cancel <job-id>
+enhancia-subtitle-converter delete <job-id>
+```
+
+`python -m enhancia_subtitle_converter serve` starts the worker and API (the container default).
+
+## Development
+
+Run tests from the repository root:
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+Some tests need `cv2`/`numpy`/`pgsrip` for bitmap cases and are skipped when those packages are not
+installed. The local development venv (`tools/venv/bin/python`) has the full media stack:
+
+```bash
+tools/venv/bin/python -m unittest discover -s tests -t .
+```
+
+Test coverage includes:
+
+- text cleanup, model adapters, validation and formatting (`tests/test_text_cleanup.py`)
+- italic restoration, consensus repair and fallback helpers (`tests/test_converter.py`)
+- 5,170 harvested real failure cues and dense-crop bitmaps (`tests/test_failure_regressions.py`,
+  fixtures in `tests/fixtures/`)
+- submission validation and track selection (`tests/test_jobspec.py`)
+- SQLite store and orphan cleanup (`tests/test_store.py`)
+- FIFO worker, pause/resume/cancel, shutdown recovery and restart resume (`tests/test_worker.py`)
+- HTTP API and CLI contract (`tests/test_api.py`, `tests/test_cli.py`)
+- resumable cue checkpoints, atomic mux publishing and SRT publishing
+  (`tests/test_conversion_pipeline.py`)
+
+## Layout
+
+```
+enhancia_subtitle_converter/
+  api.py          HTTP control API (stdlib ThreadingHTTPServer)
+  cli.py          worker server and thin CLI client
+  config.py       environment/container paths
+  control.py      cooperative pause/cancel/shutdown flags
+  converter.py    OCR pipeline, text repairs, muxing, cue checkpoints
+  jobs.py         single-worker FIFO job manager and recovery
+  jobspec.py      job payload/path/option validation
+  store.py        SQLite WAL job store, workspace/checkpoint paths
+  text_cleanup.py cleanup, formatting and validation stages
+tests/            unittest suites and regression fixtures
+scripts/experiments/  legacy benchmark utilities (not part of the worker image)
+Dockerfile        CUDA llama.cpp build + production runtime image
+.github/workflows/  CI tests/build and release image publishing to GHCR
+```
+
+## Build and releases
+
+`Dockerfile` builds `llama.cpp` from a pinned upstream tag and downloads the pinned Qwen GGUF,
+`seconv` release and OCR data directly from their official upstreams. CI runs tests and a
+non-pushing Docker build on pull requests and pushes. Publishing a GitHub Release runs tests and
+pushes `ghcr.io/<owner>/enhancia-subtitle-converter:<release-tag>` (plus `latest` for stable
+releases).

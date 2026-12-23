@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+tools
+out
+work
+data
+state
+tests
+scripts
+__pycache__
+**/__pycache__
+*.py[cod]
+*.md
+.env
+.venv
+.pytest_cache

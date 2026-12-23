@@ -1,0 +1,46 @@
+[
+  {
+    "movie": "sherlock_holmes_2009",
+    "track": "04_eng",
+    "lang": "en",
+    "start_ms": 2989520,
+    "expected_text": "HOLMES:",
+    "bitmap": "bitmaps/01_sherlock_holmes_2009_04_eng_2989520.png",
+    "width": 123,
+    "height": 19,
+    "ink_fraction": 0.499
+  },
+  {
+    "movie": "sherlock_holmes_a_game_of_shadows_2011",
+    "track": "09_spa",
+    "lang": "es",
+    "start_ms": 342960,
+    "expected_text": "Sí.",
+    "bitmap": "bitmaps/02_sherlock_holmes_a_game_of_shadows_2011_09_spa_342960.png",
+    "width": 29,
+    "height": 19,
+    "ink_fraction": 0.512
+  },
+  {
+    "movie": "sherlock_holmes_a_game_of_shadows_2011",
+    "track": "09_spa",
+    "lang": "es",
+    "start_ms": 6849520,
+    "expected_text": "FIN",
+    "bitmap": "bitmaps/03_sherlock_holmes_a_game_of_shadows_2011_09_spa_6849520.png",
+    "width": 39,
+    "height": 19,
+    "ink_fraction": 0.579
+  },
+  {
+    "movie": "sherlock_holmes_a_game_of_shadows_2011",
+    "track": "07_ice",
+    "lang": "is",
+    "start_ms": 3633120,
+    "expected_text": "Ekki!",
+    "bitmap": "bitmaps/04_sherlock_holmes_a_game_of_shadows_2011_07_ice_3633120.png",
+    "width": 57,
+    "height": 19,
+    "ink_fraction": 0.565
+  }
+]

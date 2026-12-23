@@ -1,0 +1,22 @@
+# Local runtime artifacts and large third-party assets (downloaded during Docker build)
+/tools/
+/out/
+/work/
+/data/
+/state/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local environment and editor files
+.env
+.DS_Store
+.idea/
+.vscode/
