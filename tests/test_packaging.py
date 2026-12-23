@@ -1,0 +1,69 @@
+"""Regression checks for reproducible packaging and container build invariants."""
+import os
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class PackagingTests(unittest.TestCase):
+    def test_requirements_are_fully_pinned_and_use_headless_opencv(self):
+        lines = [
+            line.strip()
+            for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(lines)
+        names = []
+        for line in lines:
+            self.assertRegex(
+                line,
+                r"^[A-Za-z0-9][A-Za-z0-9._-]*==[^\s;]+$",
+                f"unpinned or malformed requirement: {line!r}",
+            )
+            names.append(line.split("==", 1)[0].lower().replace("_", "-"))
+        self.assertEqual(len(names), len(set(names)), "duplicate requirement pins")
+        self.assertIn("opencv-python-headless", names)
+        self.assertNotIn("opencv-python", names)
+        self.assertIn("setuptools", names)
+
+    def test_dockerfile_pins_portable_cuda_build_and_headless_install(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("--no-deps -r /tmp/requirements.txt", dockerfile)
+        self.assertNotIn("--upgrade pip", dockerfile)
+        self.assertNotIn('LD_LIBRARY_PATH="/app/tools/llama.cpp"', dockerfile)
+        self.assertIn("libfontconfig1", dockerfile)
+        self.assertIn("-DGGML_NATIVE=OFF", dockerfile)
+        self.assertIn('-DCMAKE_CUDA_ARCHITECTURES="${LLAMA_CUDA_ARCHITECTURES}"', dockerfile)
+        self.assertIn("-Wl,-rpath-link,/usr/local/cuda/compat", dockerfile)
+        self.assertIn("/etc/ld.so.conf.d/llama.conf", dockerfile)
+        self.assertIn("ldconfig", dockerfile)
+        self.assertIn("ctypes.CDLL", dockerfile)
+        self.assertRegex(dockerfile, r"ARG LLAMA_CPP_TAG=[0-9A-Za-z._-]+")
+        self.assertRegex(dockerfile, r"ARG MODEL_REVISION=[0-9a-f]{40}")
+        self.assertRegex(dockerfile, r"ARG SECONV_TAG=v\d+\.\d+\.\d+")
+        self.assertRegex(dockerfile, r"ARG RAPIDOCR_MODEL_TAG=v\d+\.\d+\.\d+")
+
+    def test_workflows_publish_platform_and_latest_rules(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("platforms: linux/amd64", ci)
+        self.assertIn("push: false", ci)
+        self.assertIn("platforms: linux/amd64", release)
+        self.assertIn("packages: write", release)
+        self.assertIn("flavor: latest=false", release)
+        self.assertIn("github.event.release.prerelease == false", release)
+
+    def test_dockerignore_excludes_local_development_assets(self):
+        ignored = {
+            line.strip()
+            for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        for path in ("tools", "tests", "work", "out", "data", "state"):
+            self.assertIn(path, ignored)
+
+
+if __name__ == "__main__":
+    unittest.main()

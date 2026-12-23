@@ -139,6 +139,45 @@ class ConversionPipelineTests(unittest.TestCase):
         self.assertFalse((Path(self.config.output_dir) / "movie - Text Subs_srts").exists())
         self.assertTrue((work / "srts" / "02_eng.srt").exists())
 
+    def test_zero_cue_track_produces_empty_srt_without_model_startup(self):
+        job_id = "job_zero_cues"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "empty.mkv"),
+            "options": {
+                "tracks": [2],
+                "workers": 1,
+                "no_consensus": True,
+                "no_nocr_italics": True,
+            },
+        }
+        final_mkv = Path(self.config.output_dir) / "empty.mkv"
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], [])), \
+                mock.patch.object(
+                    converter, "_read_vobsub_images", side_effect=AssertionError("no images")
+                ), \
+                mock.patch.object(
+                    converter, "_model_server", side_effect=AssertionError("no model")
+                ), \
+                mock.patch.object(
+                    converter, "mux_movie", return_value={"out": str(final_mkv)}
+                ) as mux:
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+        srt = work / "srts" / "02_eng.srt"
+        self.assertTrue(srt.is_file())
+        self.assertEqual(srt.read_text(encoding="utf-8"), "")
+        mux.assert_called_once()
+        self.assertEqual(mux.call_args.args[3][0]["track_id"], 2)
+
     def test_pause_drains_inflight_workers_and_checkpoints_every_completed_cue(self):
         job_id = "job_pause_parallel"
         work = Path(self.config.state_dir) / "work" / job_id
