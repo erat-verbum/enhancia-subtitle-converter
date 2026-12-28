@@ -1,8 +1,9 @@
 # enhancia-subtitle-converter
 
 Dockerized single-GPU worker that converts bitmap VobSub subtitle tracks in an MKV to text and
-muxes a new MKV with text subtitle tracks. It runs one job at a time, supports pause/resume/cancel,
-persists jobs and cue checkpoints in `/state`, and never modifies the source MKV.
+muxes a new MKV with text subtitle tracks. It runs one job at a time, supports
+pause/suspend/resume/cancel, persists jobs and cue checkpoints in `/state`, and never modifies the
+source MKV.
 
 - Product requirements: [`REQUIREMENTS.md`](REQUIREMENTS.md)
 - Contributor / agent guide: [`AGENTS.md`](AGENTS.md)
@@ -41,6 +42,7 @@ curl -X POST http://localhost:8080/jobs \
 curl http://localhost:8080/jobs
 curl http://localhost:8080/jobs/<job-id>
 curl -X POST http://localhost:8080/jobs/<job-id>/pause
+curl -X POST http://localhost:8080/jobs/<job-id>/suspend
 curl -X POST http://localhost:8080/jobs/<job-id>/resume
 curl -X POST http://localhost:8080/jobs/<job-id>/cancel
 curl -X DELETE http://localhost:8080/jobs/<job-id>
@@ -62,6 +64,7 @@ enhancia-subtitle-converter --url http://127.0.0.1:8080 submit \
 enhancia-subtitle-converter list
 enhancia-subtitle-converter status <job-id>
 enhancia-subtitle-converter pause <job-id>
+enhancia-subtitle-converter suspend <job-id>
 enhancia-subtitle-converter resume <job-id>
 enhancia-subtitle-converter cancel <job-id>
 enhancia-subtitle-converter delete <job-id>
@@ -113,7 +116,7 @@ Test coverage includes:
   `tests/fixtures/`)
 - submission validation and track selection (`tests/test_jobspec.py`)
 - SQLite store and orphan cleanup (`tests/test_store.py`)
-- FIFO worker, pause/resume/cancel, shutdown recovery and restart resume (`tests/test_worker.py`)
+- FIFO worker, pause/suspend/resume/cancel, shutdown recovery and restart resume (`tests/test_worker.py`)
 - HTTP API and CLI contract (`tests/test_api.py`, `tests/test_cli.py`)
 - resumable cue checkpoints, atomic mux publishing and SRT publishing
   (`tests/test_conversion_pipeline.py`)
@@ -126,7 +129,7 @@ enhancia_subtitle_converter/
   api.py          HTTP control API (stdlib ThreadingHTTPServer)
   cli.py          worker server and thin CLI client
   config.py       environment/container paths
-  control.py      cooperative pause/cancel/shutdown flags
+  control.py      cooperative pause/suspend/cancel/shutdown flags
   converter.py    OCR pipeline, text repairs, muxing, cue checkpoints
   jobs.py         single-worker FIFO job manager and recovery
   jobspec.py      job payload/path/option validation

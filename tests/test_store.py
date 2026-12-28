@@ -100,6 +100,35 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(NotFoundError):
             self.store.get_job("job_missing")
 
+    def test_suspend_resume_and_cancel_suspended(self):
+        job = self.store.create_job({"input": "/input/movie.mkv"})
+        self.store.claim_queued(job["id"])
+        self.store.update_progress(job["id"], 40, 20)
+        suspended = self.store.suspend_running(job["id"])
+        self.assertEqual(suspended["state"], "suspended")
+        self.assertEqual(suspended["progress"], {"percent": 40, "eta_seconds": None})
+        with self.assertRaises(ConflictError):
+            self.store.suspend_running(job["id"])
+        # Suspended jobs do not accept progress updates.
+        self.store.update_progress(job["id"], 80, 5)
+        self.assertEqual(
+            self.store.get_job(job["id"])["progress"],
+            {"percent": 40, "eta_seconds": None},
+        )
+
+        resumed = self.store.resume_suspended(job["id"])
+        self.assertEqual(resumed["state"], "running")
+        self.assertEqual(resumed["progress"], {"percent": 40, "eta_seconds": None})
+        with self.assertRaises(ConflictError):
+            self.store.resume_suspended(job["id"])
+
+        self.store.suspend_running(job["id"])
+        cancelled = self.store.cancel_job(job["id"])
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertIsNotNone(cancelled["finished_at"])
+        with self.assertRaises(ConflictError):
+            self.store.resume_suspended(job["id"])
+
     def test_failure_and_cancel(self):
         failed_job = self.store.create_job({"input": "/input/a.mkv"})
         self.store.claim_queued(failed_job["id"])
@@ -177,10 +206,20 @@ class StoreTests(unittest.TestCase):
         paused = self.store.create_job({"input": "/input/c.mkv"})
         self.store.claim_queued(paused["id"])
         self.store.pause_running(paused["id"])
+        suspended = self.store.create_job({"input": "/input/e.mkv"})
+        self.store.claim_queued(suspended["id"])
+        self.store.suspend_running(suspended["id"])
         done = self.store.create_job({"input": "/input/d.mkv"})
         self.store.cancel_job(done["id"])
 
-        for job_id in (queued["id"], running["id"], paused["id"], done["id"], "job_unknown"):
+        for job_id in (
+            queued["id"],
+            running["id"],
+            paused["id"],
+            suspended["id"],
+            done["id"],
+            "job_unknown",
+        ):
             work = self.store.work_dir(job_id)
             work.mkdir(parents=True)
             (work / "file").write_text("x")
@@ -190,7 +229,7 @@ class StoreTests(unittest.TestCase):
 
         removed = self.store.cleanup_orphaned_files()
         self.assertEqual(len(removed), 4)  # terminal job + unknown job, both roots
-        for job_id in (queued["id"], running["id"], paused["id"]):
+        for job_id in (queued["id"], running["id"], paused["id"], suspended["id"]):
             self.assertTrue(self.store.work_dir(job_id).exists())
             self.assertTrue(self.store.checkpoint_dir(job_id).exists())
         for job_id in (done["id"], "job_unknown"):

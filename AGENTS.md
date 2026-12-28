@@ -16,19 +16,20 @@ product contract. This file explains the repository and how to change it safely.
   - `/state/worker.db` is SQLite in WAL mode and the source of truth for jobs.
   - Checkpoint/work data lives only under `/state/checkpoints/<job-id>/` and
     `/state/work/<job-id>/`.
-  - Completed, failed and cancelled jobs clean up their work/checkpoint files; paused and
-    interrupted-running jobs keep them for resume.
+  - Completed, failed and cancelled jobs clean up their work/checkpoint files; paused, suspended
+    and interrupted-running jobs keep them for resume.
   - `DELETE /jobs/{id}` deletes the record and state files, never `/output` files.
 - **Job behavior rules.**
   - Exactly one job runs at a time, FIFO.
-  - A paused job keeps the single slot; queued jobs wait.
-  - Pause/cancel/shutdown are cooperative at cue boundaries via `JobControl`.
-  - On pause, completion, failure, cancellation or idle queue, `llama-server` must be shut down
-    (model GPU/RAM released) and per-job buffers released. `_model_server` is a context manager
-    and must always exit.
+  - A paused job keeps the single slot; queued jobs wait. A suspended job releases the slot so
+    queued work can run, and resume reacquires the slot (409 if it is busy).
+  - Pause/suspend/cancel/shutdown are cooperative at cue boundaries via `JobControl`.
+  - On pause, suspend, completion, failure, cancellation or idle queue, `llama-server` must be shut
+    down (model GPU/RAM released) and per-job buffers released. `_model_server` is a context
+    manager and must always exit.
   - On startup, interrupted `running` jobs resume from the checkpoint, `paused` stays paused,
-    `queued` stays queued. `SIGTERM` checkpoints a running job and leaves it `running` for the
-    next start.
+    `suspended` stays suspended, and `queued` stays queued. `SIGTERM` checkpoints a running job and
+    leaves it `running` for the next start.
 - **Conversion behavior rules.**
   - Default Western-script conversion: only Latin/Greek VobSub tracks are converted; non-Western
     subtitle tracks are dropped from the output MKV unless `keep_non_western`; `all_languages`
@@ -93,7 +94,8 @@ docker build -t enhancia-subtitle-converter .
 - Use `unittest` (stdlib). Tests live in `tests/test_*.py`; shared helpers are in
   `tests/support.py` (temp config/paths, `FakeConverter`, `wait_until`).
 - For worker/API tests, inject a fake converter into `JobManager` instead of starting a model;
-  `FakeConverter` supports blocking, pause/cancel, failure, checkpoint markers and output writes.
+  `FakeConverter` supports blocking, pause/suspend/cancel, failure, checkpoint markers and output
+  writes.
 - API tests start a real `ThreadingHTTPServer` on port `0` (`127.0.0.1`) and make HTTP requests
   with `urllib`; they do not mock the HTTP layer.
 - Converter pipeline tests mock OCR/media/model boundaries (`mkvmerge_json`, `_read_vobsub_images`,

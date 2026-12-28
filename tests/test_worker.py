@@ -131,6 +131,84 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(manager.store.work_dir(job1["id"]).exists())
         self.assertFalse(manager.store.checkpoint_dir(job1["id"]).exists())
 
+    def test_suspend_releases_slot_and_resume_continues(self):
+        gate = threading.Event()
+        fake = FakeConverter(complete_event=gate)
+        manager = self.new_manager(fake)
+        manager.start()
+        job1 = manager.submit({"input": str(self.mkv)})
+        job2 = manager.submit(
+            {"input": str(self.mkv), "options": {"save_srts": True}}
+        )
+        wait_until(lambda: manager.get_job(job1["id"])["state"] == "running")
+        wait_until(lambda: fake.active == 1)
+        wait_until(
+            lambda: manager.get_job(job1["id"])["progress"]["percent"] == 25
+        )
+
+        suspended = manager.suspend(job1["id"])
+        self.assertEqual(suspended["state"], "suspended")
+        self.assertEqual(
+            suspended["progress"], {"percent": 25, "eta_seconds": None}
+        )
+        self.assertTrue(manager.store.work_dir(job1["id"]).exists())
+        self.assertTrue(manager.store.checkpoint_file(job1["id"]).exists())
+
+        # Suspending releases the single slot: queued work starts while job1 stays parked.
+        wait_until(lambda: manager.get_job(job2["id"])["state"] == "running")
+        wait_until(lambda: fake.active == 1)
+        self.assertEqual(manager.get_job(job1["id"])["state"], "suspended")
+        with self.assertRaises(ConflictError):
+            manager.resume(job1["id"])
+
+        gate.set()
+        wait_until(lambda: manager.get_job(job2["id"])["state"] == "completed")
+        wait_until(lambda: fake.active == 0)
+        resumed = manager.resume(job1["id"])
+        self.assertEqual(resumed["state"], "running")
+        wait_until(
+            lambda: manager.get_job(job1["id"])["state"] == "completed"
+            and not manager.store.work_dir(job1["id"]).exists()
+            and not manager.store.checkpoint_dir(job1["id"]).exists()
+        )
+        self.assertEqual(
+            [c["job_id"] for c in fake.calls], [job1["id"], job2["id"], job1["id"]]
+        )
+        self.assertEqual(fake.calls[2]["previous_calls"], 1)
+        self.assertEqual(
+            manager.get_job(job1["id"])["progress"],
+            {"percent": 100, "eta_seconds": None},
+        )
+
+    def test_cancel_suspended_job_cleans_files_and_does_not_disturb_running(self):
+        gate = threading.Event()
+        fake = FakeConverter(complete_event=gate)
+        manager = self.new_manager(fake)
+        manager.start()
+        job1 = manager.submit({"input": str(self.mkv)})
+        wait_until(lambda: manager.get_job(job1["id"])["state"] == "running")
+        wait_until(lambda: fake.active == 1)
+        manager.suspend(job1["id"])
+        self.assertEqual(fake.active, 0)
+        self.assertTrue(manager.store.work_dir(job1["id"]).exists())
+
+        job2 = manager.submit(
+            {"input": str(self.mkv), "output": str(Path(self.config.output_dir) / "b.mkv")}
+        )
+        wait_until(lambda: manager.get_job(job2["id"])["state"] == "running")
+        wait_until(lambda: fake.active == 1)
+        cancelled = manager.cancel(job1["id"])
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertFalse(manager.store.work_dir(job1["id"]).exists())
+        self.assertFalse(manager.store.checkpoint_dir(job1["id"]).exists())
+        self.assertEqual(manager.get_job(job2["id"])["state"], "running")
+        self.assertEqual(fake.active, 1)
+        with self.assertRaises(ConflictError):
+            manager.resume(job1["id"])
+        with self.assertRaises(ConflictError):
+            manager.cancel(job1["id"])
+        manager.cancel(job2["id"])
+
     def test_cancel_queued_and_running_jobs_with_cleanup(self):
         fake = FakeConverter(complete_event=threading.Event())  # stays running
         manager = self.new_manager(fake)
@@ -239,8 +317,8 @@ class WorkerTests(unittest.TestCase):
             manager.get_job(job["id"])
         self.assertTrue(output.is_file())
 
-    def test_pause_and_cancel_racing_completion_keep_completed_state(self):
-        for action in ("pause", "cancel"):
+    def test_pause_suspend_and_cancel_racing_completion_keep_completed_state(self):
+        for action in ("pause", "suspend", "cancel"):
             with self.subTest(action=action):
                 started = threading.Event()
 
@@ -277,6 +355,44 @@ class WorkerTests(unittest.TestCase):
                 self.assertIsInstance(outcome[0][1], ConflictError)
                 manager.close()
                 self.managers.remove(manager)
+
+    def test_suspend_waiting_shutdown_returns_conflict(self):
+        started = threading.Event()
+
+        class Converter:
+            def __call__(self, job_id, parameters, config, control, progress):
+                started.set()
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not control.suspend_requested:
+                    time.sleep(0.005)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not control.shutdown_requested:
+                    time.sleep(0.005)
+                return RunOutcome.STOPPED
+
+        manager = self.new_manager(Converter())
+        job = manager.submit({"input": str(self.mkv)})
+        manager.start()
+        self.assertTrue(started.wait(2))
+        outcome = []
+
+        def do_suspend():
+            try:
+                outcome.append(("ok", manager.suspend(job["id"])))
+            except Exception as exc:  # noqa: BLE001
+                outcome.append(("error", exc))
+
+        thread = threading.Thread(target=do_suspend)
+        thread.start()
+        time.sleep(0.05)
+        manager.shutdown()
+        thread.join(3)
+        self.assertFalse(thread.is_alive(), "suspend hung during shutdown")
+        self.assertEqual(outcome[0][0], "error")
+        self.assertIsInstance(outcome[0][1], ConflictError)
+        self.assertEqual(manager.get_job(job["id"])["state"], "running")
+        manager.close()
+        self.managers.remove(manager)
 
     def test_shutdown_while_pause_waiting_returns_conflict_without_hanging(self):
         started = threading.Event()
@@ -444,6 +560,40 @@ class WorkerTests(unittest.TestCase):
             [c["job_id"] for c in fake2.calls], [job1["id"], job2["id"]]
         )
         self.assertEqual(fake2.calls[0]["previous_calls"], 1)
+
+    def test_restart_keeps_suspended_job_parked_and_runs_queue(self):
+        blocking_fake = FakeConverter(complete_event=threading.Event())
+        manager1 = self.new_manager(blocking_fake)
+        manager1.start()
+        job1 = manager1.submit({"input": str(self.mkv)})
+        wait_until(lambda: manager1.get_job(job1["id"])["state"] == "running")
+        wait_until(lambda: blocking_fake.active == 1)
+        manager1.suspend(job1["id"])
+        manager1.shutdown()
+        manager1.store.close()
+        self.managers.remove(manager1)
+
+        fake2 = FakeConverter()
+        manager2 = self.new_manager(fake2)
+        manager2.start()
+        time.sleep(0.15)
+        self.assertEqual(manager2.get_job(job1["id"])["state"], "suspended")
+        self.assertEqual(fake2.calls, [])
+
+        job2 = manager2.submit(
+            {"input": str(self.mkv), "output": str(Path(self.config.output_dir) / "next.mkv")}
+        )
+        wait_until(lambda: manager2.get_job(job2["id"])["state"] == "completed")
+        self.assertEqual(manager2.get_job(job1["id"])["state"], "suspended")
+        manager2.resume(job1["id"])
+        wait_until(
+            lambda: manager2.get_job(job1["id"])["state"] == "completed"
+            and manager2.get_job(job2["id"])["state"] == "completed"
+        )
+        self.assertEqual(
+            [c["job_id"] for c in fake2.calls], [job2["id"], job1["id"]]
+        )
+        self.assertEqual(fake2.calls[1]["previous_calls"], 1)
 
     def test_shutdown_checkpoints_running_job_and_next_start_resumes(self):
         blocking_fake = FakeConverter(complete_event=threading.Event())

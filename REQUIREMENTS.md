@@ -9,21 +9,27 @@ MKV**.
 ## Worker behavior
 
 - **One job at a time.** Jobs run strictly FIFO; new work waits as `queued`.
-- **Job states:** `queued`, `running`, `paused`, `completed`, `failed`, `cancelled`.
+- **Job states:** `queued`, `running`, `paused`, `suspended`, `completed`, `failed`, `cancelled`.
 - **Pause holds the slot.** A paused job keeps the worker busy; queued jobs wait until it is resumed
   or cancelled.
-- **Cue-level checkpoints.** Pause stops at the next safe point and saves completed-cue progress. On
-  resume, at most the in-flight cue is repeated.
+- **Suspend releases the slot.** `POST /jobs/{id}/suspend` stops a running job at the next safe cue
+  boundary, saves completed-cue progress, releases the single worker slot, model server, GPU memory
+  and RAM, and reports non-terminal state `suspended` while keeping checkpoints and work files.
+  Queued work may run while a job is suspended. `POST /jobs/{id}/resume` continues the same job from
+  its checkpoint and reacquires the slot; resuming while another job owns the slot returns `409`.
+- **Cue-level checkpoints.** Pause and suspend stop at the next safe point and save completed-cue
+  progress. On resume, at most the in-flight cue is repeated.
 - **Restart resumes work.** Job records, queue order and checkpoints live in `/state`. After a
-  restart, queued jobs stay queued, paused jobs stay paused, and an interrupted `running` job resumes
-  from its last checkpoint automatically. Finished records are kept until deleted.
+  restart, queued jobs stay queued, paused jobs stay paused, suspended jobs stay suspended, and an
+  interrupted `running` job resumes from its last checkpoint automatically. Finished records are
+  kept until deleted.
 - **Cancel cleans up.** Cancelling a `queued` job marks it `cancelled` immediately. Cancelling a
-  `running` or `paused` job stops it promptly, removes temporary files, checkpoints and partial
-  outputs, then marks it `cancelled`.
+  `running`, `paused` or `suspended` job stops it promptly, removes temporary files, checkpoints and
+  partial outputs, then marks it `cancelled`.
 - **Release memory when not running.** The model server and OCR workers run only while a job is
-  actively converting. On pause, completion, failure, cancellation or an empty queue they shut down
-  and per-job buffers are released, freeing GPU memory and RAM. Resume reloads the model lazily;
-  reload time counts as part of the resumed run.
+  actively converting. On pause, suspend, completion, failure, cancellation or an empty queue they
+  shut down and per-job buffers are released, freeing GPU memory and RAM. Resume reloads the model
+  lazily; reload time counts as part of the resumed run.
 - **Safe output.** Final files are written atomically. A job never overwrites an existing file.
 
 ## State and persistence
@@ -37,9 +43,9 @@ Python standard library already includes it.
 - **Checkpoints:** Large or frequently rewritten data stays out of SQLite. Per-job cue checkpoints
   are JSON files under `/state/checkpoints/<job-id>/`, replaced atomically after each completed cue;
   in-progress SRT files live under `/state/work/<job-id>/`.
-- **Startup recovery:** The worker reads SQLite, keeps queued jobs queued and paused jobs paused,
-  resumes interrupted `running` jobs from their checkpoint files, and removes orphaned temporary
-  work from terminal jobs.
+- **Startup recovery:** The worker reads SQLite, keeps queued jobs queued, paused jobs paused and
+  suspended jobs suspended, resumes interrupted `running` jobs from their checkpoint files, and
+  removes orphaned temporary work from terminal jobs.
 - **Cleanup:** Completing, failing or cancelling a job removes its checkpoint and work files.
   `DELETE /jobs/{id}` also removes its database row; neither ever touches files in `/output`.
 - **Volume requirement:** `/state` must be a local persistent Docker volume (not a network
@@ -58,8 +64,9 @@ requires no authentication (internal network only).
 | `GET`    | `/jobs`                | List all job records.                                        |
 | `GET`    | `/jobs/{id}`           | Return one job record.                                       |
 | `POST`   | `/jobs/{id}/pause`     | Pause a `running` job; return its record when paused.        |
-| `POST`   | `/jobs/{id}/resume`    | Resume a `paused` job; return its record.                    |
-| `POST`   | `/jobs/{id}/cancel`    | Cancel a `queued`, `running` or `paused` job; return record. |
+| `POST`   | `/jobs/{id}/suspend`   | Suspend a `running` job; return its record when suspended.   |
+| `POST`   | `/jobs/{id}/resume`    | Resume a `paused` or `suspended` job; return its record.     |
+| `POST`   | `/jobs/{id}/cancel`    | Cancel a `queued`, `running`, `paused` or `suspended` job; return record. |
 | `DELETE` | `/jobs/{id}`           | Delete a finished/failed/cancelled record (not its outputs). |
 
 Unknown job IDs return `404`. Invalid transitions (for example pausing a completed job or deleting
@@ -90,9 +97,9 @@ Every endpoint that returns a job returns the same worker-agnostic shape:
 | ---------------------- | ----------------------------------------------------------------------------------- |
 | `id`                   | Opaque unique job identifier.                                                       |
 | `parameters`           | Exact submission JSON, persisted and returned unchanged so callers can recover the source MKV, destination and options. |
-| `state`                | One of the six states above.                                                        |
+| `state`                | One of the seven states above.                                                      |
 | `progress.percent`     | Overall completion, `0`–`100`. Never decreases; reaches `100` only on `completed`.  |
-| `progress.eta_seconds` | Whole seconds remaining while running, or `null` when unknown (queued, paused, done). |
+| `progress.eta_seconds` | Whole seconds remaining while running, or `null` when unknown (queued, paused, suspended, done). |
 | `error`                | `null`, or a human-readable message when `state` is `failed`.                       |
 | `created_at` / `started_at` / `finished_at` | RFC 3339 UTC timestamps; `null` if not reached.        |
 
@@ -134,7 +141,7 @@ POST /jobs
 Model, server, prompt and mount settings are container configuration, not job options.
 
 A thin CLI in the image exposes the same operations over the local API — `submit`, `list`,
-`status`, `pause`, `resume`, `cancel`, `delete` — and prints JSON.
+`status`, `pause`, `suspend`, `resume`, `cancel`, `delete` — and prints JSON.
 
 ## Conversion quality
 

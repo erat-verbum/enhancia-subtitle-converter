@@ -163,6 +163,62 @@ class ApiTests(unittest.TestCase):
         status, _ = self.request("DELETE", f"/jobs/{active['id']}")
         self.assertEqual(status, 204)
 
+    def test_suspend_releases_slot_and_cancel_suspended(self):
+        gate = threading.Event()
+        self.start_server(FakeConverter(complete_event=gate))
+        job1 = self.manager.submit({"input": str(self.mkv)})
+        wait_until(lambda: self.manager.get_job(job1["id"])["state"] == "running")
+        wait_until(lambda: self.manager.get_job(job1["id"])["progress"]["percent"] == 25)
+
+        status, suspended = self.request("POST", f"/jobs/{job1['id']}/suspend")
+        self.assertEqual(status, 200)
+        self.assertEqual(suspended["state"], "suspended")
+        self.assertIsNone(suspended["progress"]["eta_seconds"])
+        # Suspending an already suspended job conflicts without changing its state.
+        status, body = self.request("POST", f"/jobs/{job1['id']}/suspend")
+        self.assertEqual(status, 409)
+        self.assertIn("error", body)
+        self.assertEqual(self.manager.get_job(job1["id"])["state"], "suspended")
+        status, body = self.request("POST", f"/jobs/{job1['id']}/pause")
+        self.assertEqual(status, 409)
+        self.assertIn("error", body)
+
+        # A suspended job frees the slot: new submissions are accepted and start.
+        status, job2 = self.request(
+            "POST",
+            "/jobs",
+            {
+                "input": str(self.mkv),
+                "output": str(Path(self.config.output_dir) / "b.mkv"),
+            },
+        )
+        self.assertEqual(status, 201)
+        wait_until(lambda: self.manager.get_job(job2["id"])["state"] == "running")
+        status, body = self.request("POST", f"/jobs/{job1['id']}/resume")
+        self.assertEqual(status, 409)
+        self.assertIn("slot is busy", body["error"])
+
+        gate.set()
+        wait_until(lambda: self.manager.get_job(job2["id"])["state"] == "completed")
+        gate.clear()
+        status, resumed = self.request("POST", f"/jobs/{job1['id']}/resume")
+        self.assertEqual(status, 200)
+        self.assertEqual(resumed["state"], "running")
+        self.assertEqual(resumed["progress"]["percent"], 25)
+
+        status, suspended = self.request("POST", f"/jobs/{job1['id']}/suspend")
+        self.assertEqual(status, 200)
+        self.assertEqual(suspended["state"], "suspended")
+        status, cancelled = self.request("POST", f"/jobs/{job1['id']}/cancel", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertFalse(self.manager.store.work_dir(job1["id"]).exists())
+        self.assertFalse(self.manager.store.checkpoint_dir(job1["id"]).exists())
+        status, _ = self.request("POST", f"/jobs/{job1['id']}/resume")
+        self.assertEqual(status, 409)
+        status, _ = self.request("POST", f"/jobs/{job1['id']}/suspend")
+        self.assertEqual(status, 409)
+
     def test_resume_running_returns_conflict(self):
         gate = threading.Event()
         self.start_server(FakeConverter(complete_event=gate))

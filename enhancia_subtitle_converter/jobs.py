@@ -1,4 +1,4 @@
-"""Single-worker job manager: FIFO queue, pause/resume/cancel, crash recovery."""
+"""Single-worker job manager: FIFO queue, pause/suspend/resume/cancel, crash recovery."""
 from __future__ import annotations
 
 import logging
@@ -118,18 +118,53 @@ class JobManager:
                 )
             return job
 
+    def suspend(self, job_id: str) -> dict:
+        with self._cond:
+            job = self.store.get_job(job_id)
+            if job["state"] != "running":
+                raise ConflictError(
+                    f"job {job_id} is {job['state']}; only running jobs can be suspended"
+                )
+            control = self._control_for_running_locked(job_id)
+            control.request_suspend()
+            while job["state"] == "running":
+                if self._stop_event.is_set() and (
+                    self._active_control is None or self._active_job_id != job_id
+                ):
+                    raise ConflictError(
+                        f"worker shut down before job {job_id} could suspend"
+                    )
+                self._cond.wait(timeout=0.1)
+                job = self.store.get_job(job_id)
+            if job["state"] != "suspended":
+                raise ConflictError(
+                    f"job {job_id} became {job['state']} before it could suspend"
+                )
+            return job
+
     def resume(self, job_id: str) -> dict:
         with self._cond:
             if self._stop_event.is_set():
                 raise ConflictError("worker is shutting down")
-            record = self.store.resume_paused(job_id)
+            job = self.store.get_job(job_id)
+            if job["state"] == "paused":
+                record = self.store.resume_paused(job_id)
+            elif job["state"] == "suspended":
+                if self.store.has_state("running") or self.store.has_state("paused"):
+                    raise ConflictError(f"job {job_id} cannot resume: worker slot is busy")
+                record = self.store.resume_suspended(job_id)
+            else:
+                raise ConflictError(
+                    f"job {job_id} is {job['state']}; only paused or suspended jobs "
+                    "can be resumed"
+                )
             self._cond.notify_all()
             return record
 
     def cancel(self, job_id: str) -> dict:
         with self._cond:
             job = self.store.get_job(job_id)
-            if job["state"] in ("queued", "paused"):
+            if job["state"] in ("queued", "paused", "suspended"):
                 self._cleanup_job_files(job_id)
                 record = self.store.cancel_job(job_id)
                 self._cond.notify_all()
@@ -243,6 +278,9 @@ class JobManager:
                     elif control.pause_requested:
                         if state == "running":
                             self.store.pause_running(job_id)
+                    elif control.suspend_requested:
+                        if state == "running":
+                            self.store.suspend_running(job_id)
                     else:
                         if state == "running":
                             self.store.fail_running(

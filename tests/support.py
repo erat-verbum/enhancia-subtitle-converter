@@ -46,7 +46,7 @@ def make_mkv(config: Config, name: str = "movie.mkv", content: bytes = b"mkv") -
 
 
 class FakeConverter:
-    """Deterministic converter test double supporting pause/cancel/failure."""
+    """Deterministic converter test double supporting pause/suspend/cancel/failure."""
 
     def __init__(
         self,

@@ -1764,7 +1764,9 @@ def run_conversion(
                                 or control.shutdown_requested
                             ):
                                 break
-                            if not control.pause_requested:
+                            if not (
+                                control.pause_requested or control.suspend_requested
+                            ):
                                 while len(inflight) < options.workers:
                                     try:
                                         index = next(queue)
@@ -1817,7 +1819,10 @@ def run_conversion(
                         save_progress()
                         return RunOutcome.STOPPED
 
-                if pending_missing and not stopped():
+                if pending_missing:
+                    if stopped():
+                        save_progress()
+                        return RunOutcome.STOPPED
                     _log(
                         f"[{label}] recovering {len(pending_missing)} cues via seconv ..."
                     )
@@ -1870,6 +1875,9 @@ def run_conversion(
                     if stopped():
                         save_progress()
                         return RunOutcome.STOPPED
+                if stopped():
+                    save_progress()
+                    return RunOutcome.STOPPED
                 if len(ts["cues"]) != len(expected):
                     raise RuntimeError(
                         f"{label}: completed {len(ts['cues'])}/{len(expected)} cues"

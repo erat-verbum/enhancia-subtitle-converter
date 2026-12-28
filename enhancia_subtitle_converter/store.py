@@ -11,7 +11,15 @@ from .config import Config
 from .errors import ConflictError, NotFoundError
 from .utils import remove_path, utc_now
 
-STATES = ("queued", "running", "paused", "completed", "failed", "cancelled")
+STATES = (
+    "queued",
+    "running",
+    "paused",
+    "suspended",
+    "completed",
+    "failed",
+    "cancelled",
+)
 TERMINAL_STATES = frozenset({"completed", "failed", "cancelled"})
 
 _SCHEMA = """
@@ -73,7 +81,8 @@ class JobStore:
             active = {
                 row["id"]
                 for row in self._conn.execute(
-                    "SELECT id FROM jobs WHERE state IN ('queued', 'running', 'paused')"
+                    "SELECT id FROM jobs WHERE state IN "
+                    "('queued', 'running', 'paused', 'suspended')"
                 )
             }
         removed: list[str] = []
@@ -202,6 +211,12 @@ class JobStore:
     def pause_running(self, job_id: str) -> dict:
         return self._transition(job_id, ("running",), "paused", eta_seconds=None)
 
+    def suspend_running(self, job_id: str) -> dict:
+        return self._transition(job_id, ("running",), "suspended", eta_seconds=None)
+
+    def resume_suspended(self, job_id: str) -> dict:
+        return self._transition(job_id, ("suspended",), "running", eta_seconds=None)
+
     def complete_running(self, job_id: str) -> dict:
         return self._transition(
             job_id,
@@ -226,7 +241,7 @@ class JobStore:
     def cancel_job(self, job_id: str) -> dict:
         return self._transition(
             job_id,
-            ("queued", "running", "paused"),
+            ("queued", "running", "paused", "suspended"),
             "cancelled",
             eta_seconds=None,
             error=None,

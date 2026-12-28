@@ -106,6 +106,142 @@ class ConversionPipelineTests(unittest.TestCase):
             self.assertIn("00:00:01,000 --> 00:00:01,500", srt_text)
             self.assertIn("00:00:02,000 --> 00:00:02,500", srt_text)
 
+    def test_suspend_saves_cue_checkpoint_and_resume_skips_completed_cues(self):
+        job_id = "job_suspend_resume"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        control = JobControl()
+        ocr_calls = []
+
+        def fake_ocr(url, png, prompt_tpl, lang_code, lang_name, model=converter.MODEL_NAME):
+            ocr_calls.append(png)
+            if png == b"first":
+                control.request_suspend()
+                return {"text": "Hello first", "issues": [], "error": ""}
+            return {"text": "Hello second", "issues": [], "error": ""}
+
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "suspend_out.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        images = [(1000, 1500, b"first"), (2000, 2500, b"second")]
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(converter, "_read_idx_entries", return_value=([], [(1000, 0), (2000, 0)])), \
+                mock.patch.object(converter, "_read_vobsub_images", return_value=images), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(converter, "_ocr_image", side_effect=fake_ocr):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, control, lambda p, e: None
+            )
+            self.assertEqual(outcome, converter.RunOutcome.STOPPED)
+            checkpoint = converter.read_json(
+                Path(self.config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+            )
+            self.assertEqual(
+                sorted(checkpoint["tracks"]["2"]["cues"]), ["0"]
+            )
+            self.assertEqual(ocr_calls, [b"first"])
+
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+            self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+            self.assertEqual(ocr_calls, [b"first", b"second"])
+            srt_dir = Path(self.config.output_dir) / "suspend_out_srts"
+            self.assertTrue((srt_dir / "02_eng.srt").is_file())
+
+    def test_stop_before_fallback_on_later_track_returns_stopped(self):
+        info = {
+            "tracks": [
+                {
+                    "id": 2,
+                    "type": "subtitles",
+                    "codec": "VobSub",
+                    "properties": {"language": "eng"},
+                },
+                {
+                    "id": 3,
+                    "type": "subtitles",
+                    "codec": "VobSub",
+                    "properties": {"language": "fra"},
+                },
+            ]
+        }
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "fallback_out.mkv"),
+            "options": {
+                "no_mux": True,
+                "no_nocr_italics": True,
+                "no_consensus": True,
+                "workers": 1,
+            },
+        }
+        for action in ("pause", "suspend"):
+            with self.subTest(action=action):
+                job_id = f"job_stop_fallback_{action}"
+                work = Path(self.config.state_dir) / "work" / job_id
+                work.mkdir(parents=True)
+                for name in ("02_eng", "03_fra"):
+                    (work / f"{name}.idx").write_text("", encoding="latin-1")
+                    (work / f"{name}.sub").write_bytes(b"")
+                    (work / f"{name}.extracted").write_text("ok\n")
+                control = JobControl()
+                requested = (
+                    control.request_pause
+                    if action == "pause"
+                    else control.request_suspend
+                )
+                ocr_calls = []
+
+                def fake_ocr(
+                    url, png, prompt_tpl, lang_code, lang_name, model=converter.MODEL_NAME
+                ):
+                    ocr_calls.append(png)
+                    return {"text": "First cue", "issues": [], "error": ""}
+
+                def read_idx(idx_path):
+                    if "02_eng" in idx_path:
+                        return [], [(1000, 0)]
+                    return [], [(2000, 0)]
+
+                def read_images(idx_path, sub_path):
+                    if "02_eng" in idx_path:
+                        return [(1000, 1500, b"first")]
+                    requested()
+                    return []
+
+                with mock.patch.object(converter, "mkvmerge_json", return_value=info), \
+                        mock.patch.object(
+                            converter, "_read_idx_entries", side_effect=read_idx
+                        ), \
+                        mock.patch.object(
+                            converter, "_read_vobsub_images", side_effect=read_images
+                        ), \
+                        mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                        mock.patch.object(converter, "_ocr_image", side_effect=fake_ocr), \
+                        mock.patch.object(converter, "_recognize_seconv") as fallback:
+                    outcome = converter.run_conversion(
+                        job_id, parameters, self.config, control, lambda p, e: None
+                    )
+                self.assertEqual(outcome, converter.RunOutcome.STOPPED)
+                self.assertEqual(ocr_calls, [b"first"])
+                fallback.assert_not_called()
+                checkpoint = converter.read_json(
+                    Path(self.config.state_dir)
+                    / "checkpoints"
+                    / job_id
+                    / "checkpoint.json"
+                )
+                self.assertEqual(sorted(checkpoint["tracks"]["2"]["cues"]), ["0"])
+                self.assertEqual(checkpoint["tracks"]["3"]["cues"], {})
+
     def test_default_mux_publishes_only_mkv_and_cleans_nothing_itself(self):
         job_id = "job_default_output"
         work = Path(self.config.state_dir) / "work" / job_id

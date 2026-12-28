@@ -104,6 +104,9 @@ class JobRequestHandler(BaseHTTPRequestHandler):
                 if action == "pause":
                     self._send_json(200, manager.pause(job_id))
                     return
+                if action == "suspend":
+                    self._send_json(200, manager.suspend(job_id))
+                    return
                 if action == "resume":
                     self._send_json(200, manager.resume(job_id))
                     return
