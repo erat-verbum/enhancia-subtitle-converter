@@ -1,6 +1,7 @@
 """Tests for resumable conversion pipeline and atomic mux publishing."""
 import contextlib
 import dataclasses
+import json
 import sys
 import tempfile
 import threading
@@ -12,7 +13,7 @@ from unittest import mock
 from enhancia_subtitle_converter import converter
 from enhancia_subtitle_converter.control import JobControl
 from enhancia_subtitle_converter.store import JobStore
-from tests.support import make_config, make_mkv
+from tests.support import make_config, make_mkv, require_media_deps
 
 
 class ConversionPipelineTests(unittest.TestCase):
@@ -274,6 +275,145 @@ class ConversionPipelineTests(unittest.TestCase):
         self.assertEqual(len(mux.call_args.args[3]), 1)
         self.assertFalse((Path(self.config.output_dir) / "movie - Text Subs_srts").exists())
         self.assertTrue((work / "srts" / "02_eng.srt").exists())
+
+    def test_verification_unknown_word_focused_reread_updates_srt(self):
+        lexicon_path = self.root / "words.txt"
+        lexicon_path.write_text(
+            "a\nfire\nburning\nout\nof\ncontrol\n", encoding="utf-8"
+        )
+        config = dataclasses.replace(
+            self.config, offline_dictionary=lexicon_path
+        )
+        job_id = "job_verify_reread"
+        work = Path(config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(config.output_dir) / "reread.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        prompts = []
+
+        def fake_ocr(
+            url, png, prompt_tpl, lang_code, lang_name, model=converter.MODEL_NAME
+        ):
+            prompts.append(prompt_tpl)
+            if prompt_tpl == converter.REVIEW_PROMPT:
+                text = "a fire burning out of control"
+            else:
+                text = "a fire buning out of control"
+            return {"text": text, "issues": [], "error": ""}
+
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(
+                    converter,
+                    "_read_idx_entries",
+                    return_value=([], [(1000, 0)]),
+                ), \
+                mock.patch.object(
+                    converter,
+                    "_read_vobsub_images",
+                    return_value=[(1000, 1500, b"cue")],
+                ), \
+                mock.patch.object(converter, "_nocr_cues", return_value={}), \
+                mock.patch.object(converter, "_rapidocr_cues", return_value={}), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(converter, "_ocr_image", side_effect=fake_ocr):
+            outcome = converter.run_conversion(
+                job_id, parameters, config, JobControl(), lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(prompts[1], converter.REVIEW_PROMPT)
+        srt = (
+            Path(config.output_dir) / "reread_srts" / "02_eng.srt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("a fire burning out of control", srt)
+        checkpoint = converter.read_json(
+            Path(config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+        )
+        cue = checkpoint["tracks"]["2"]["cues"]["0"]
+        self.assertEqual(cue["text"], "a fire burning out of control")
+        self.assertTrue(
+            any(
+                flag["resolution"] == "targeted_reread"
+                for flag in cue["review"]
+            )
+        )
+
+    def test_verification_bitmap_punctuation_updates_srt_and_checkpoint(self):
+        require_media_deps(self)
+        with open(
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "verification_bitmap_cases.json",
+            encoding="utf-8",
+        ) as fh:
+            case = json.load(fh)[0]
+        png = (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "bitmaps"
+            / case["image"]
+        ).read_bytes()
+        job_id = "job_verify_bitmap"
+        work = Path(self.config.state_dir) / "work" / job_id
+        work.mkdir(parents=True)
+        (work / "02_eng.idx").write_text("", encoding="latin-1")
+        (work / "02_eng.sub").write_bytes(b"")
+        (work / "02_eng.extracted").write_text("ok\n")
+        parameters = {
+            "input": str(self.mkv),
+            "output": str(Path(self.config.output_dir) / "bitmap.mkv"),
+            "options": {"no_mux": True, "workers": 1},
+        }
+        ocr_calls = []
+
+        def fake_ocr(*args, **kwargs):
+            ocr_calls.append(args[1])
+            return {"text": "Daddy. look.", "issues": [], "error": ""}
+
+        nocr = {1000: ["Daddy, look."]}
+        with mock.patch.object(converter, "mkvmerge_json", return_value=self.info), \
+                mock.patch.object(
+                    converter,
+                    "_read_idx_entries",
+                    return_value=([], [(1000, 0)]),
+                ), \
+                mock.patch.object(
+                    converter,
+                    "_read_vobsub_images",
+                    return_value=[(1000, 1500, png)],
+                ), \
+                mock.patch.object(converter, "_nocr_cues", return_value=nocr), \
+                mock.patch.object(
+                    converter, "_rapidocr_cues", return_value={}
+                ), \
+                mock.patch.object(converter, "_model_server", self._fake_model_server), \
+                mock.patch.object(converter, "_ocr_image", side_effect=fake_ocr):
+            outcome = converter.run_conversion(
+                job_id, parameters, self.config, JobControl(), lambda p, e: None
+            )
+        self.assertEqual(outcome, converter.RunOutcome.COMPLETED)
+        self.assertEqual(ocr_calls, [png])
+        srt = (
+            Path(self.config.output_dir) / "bitmap_srts" / "02_eng.srt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Daddy, look.", srt)
+        checkpoint = converter.read_json(
+            Path(self.config.state_dir) / "checkpoints" / job_id / "checkpoint.json"
+        )
+        cue = checkpoint["tracks"]["2"]["cues"]["0"]
+        self.assertEqual(cue["text"], "Daddy, look.")
+        self.assertTrue(
+            any(
+                flag["resolution"] == "bitmap_punctuation"
+                for flag in cue["review"]
+            )
+        )
 
     def test_zero_cue_track_produces_empty_srt_without_model_startup(self):
         job_id = "job_zero_cues"

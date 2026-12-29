@@ -10,6 +10,7 @@ FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 sys.path.insert(0, ROOT)
 
 from enhancia_subtitle_converter import converter as cs
+from enhancia_subtitle_converter import verification as ver
 from enhancia_subtitle_converter.text_cleanup import format_subtitle_text
 from tests.support import require_media_deps
 
@@ -72,6 +73,45 @@ class FailureRegressionTests(unittest.TestCase):
                 got,
                 case["expected"],
                 f"{case['movie']}/{case['track']} @{case['start_ms']}",
+            )
+
+    def test_verification_bitmap_cases(self):
+        require_media_deps(self)
+        with open(
+            os.path.join(FIXTURES, "verification_bitmap_cases.json"),
+            encoding="utf-8",
+        ) as f:
+            cases = json.load(f)
+        self.assertTrue(cases)
+        for case in cases:
+            path = os.path.join(FIXTURES, "bitmaps", case["image"])
+            with open(path, "rb") as fh:
+                png = fh.read()
+            got = ver.detect_bitmap_punctuation(png)
+            self.assertEqual(
+                got,
+                case["expected_punctuation"],
+                f"cue {case.get('id', case.get('cue'))}",
+            )
+            flags = [
+                {
+                    "code": "consensus_punct",
+                    "detail": "fixture",
+                    "candidates": [case["expected_punctuation"]],
+                    "resolved": False,
+                    "resolution": "",
+                }
+            ]
+            if not case.get("verify", True):
+                continue
+            text, review = ver.verify_flagged_cue(
+                case["before_text"], flags, image_png=png, lang="en"
+            )
+            label = case.get("id", case.get("cue"))
+            self.assertEqual(text, case["after_text"], f"cue {label}")
+            self.assertTrue(review[0]["resolved"], f"cue {label}")
+            self.assertEqual(
+                review[0]["resolution"], "bitmap_punctuation"
             )
 
     def test_bitmap_cases_preserve_ink_orientation_and_scaling(self):

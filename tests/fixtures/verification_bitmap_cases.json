@@ -1,0 +1,258 @@
+[
+  {
+    "cue": 31,
+    "image": "verification_12strong_0031.png",
+    "expected_punctuation": ",.",
+    "before_text": "And by \"we,\" I mean you.",
+    "after_text": "And by \"we,\" I mean you."
+  },
+  {
+    "cue": 38,
+    "image": "verification_12strong_0038.png",
+    "expected_punctuation": ",.",
+    "before_text": "You gotta learn Spanish. Daddy.",
+    "after_text": "You gotta learn Spanish, Daddy."
+  },
+  {
+    "cue": 44,
+    "image": "verification_12strong_0044.png",
+    "expected_punctuation": ",.",
+    "before_text": "Daddy. look.",
+    "after_text": "Daddy, look."
+  },
+  {
+    "cue": 60,
+    "image": "verification_12strong_0060.png",
+    "expected_punctuation": ",.",
+    "before_text": "- Where's my latte?\n- Milo, it's 8:30.",
+    "after_text": "- Where's my latte?\n- Milo, it's 8:30."
+  },
+  {
+    "cue": 102,
+    "image": "verification_12strong_0102.png",
+    "expected_punctuation": ",",
+    "before_text": "Sergeant. who's on line four?",
+    "after_text": "Sergeant, who's on line four?"
+  },
+  {
+    "cue": 107,
+    "image": "verification_12strong_0107.png",
+    "expected_punctuation": ",",
+    "before_text": "<i>still on fire. a fire</i>\n<i>buning out of control</i>",
+    "after_text": "<i>still on fire, a fire</i>\n<i>buning out of control</i>"
+  },
+  {
+    "cue": 110,
+    "image": "verification_12strong_0110.png",
+    "expected_punctuation": "...",
+    "before_text": "smashed into the Pentagon around 9:45...",
+    "after_text": "smashed into the Pentagon around 9:45..."
+  },
+  {
+    "cue": 142,
+    "image": "verification_12strong_0142.png",
+    "expected_punctuation": ".",
+    "before_text": "that means somethin'.",
+    "after_text": "that means somethin'."
+  },
+  {
+    "cue": 243,
+    "image": "verification_12strong_0243.png",
+    "expected_punctuation": ",,.",
+    "before_text": "Hey. guys, quiet down.\nIt's Britney Spears!",
+    "after_text": "Hey, guys, quiet down.\nIt's Britney Spears!"
+  },
+  {
+    "cue": 246,
+    "image": "verification_12strong_0246.png",
+    "expected_punctuation": ",..",
+    "before_text": "Ask Coffers' wife, man. She loves it.",
+    "after_text": "Ask Coffers' wife, man. She loves it."
+  },
+  {
+    "cue": 269,
+    "image": "verification_12strong_0269.png",
+    "expected_punctuation": ",.",
+    "before_text": "Whoever controls that\ncity. controls Afghanistan.",
+    "after_text": "Whoever controls that\ncity, controls Afghanistan."
+  },
+  {
+    "cue": 277,
+    "image": "verification_12strong_0277.png",
+    "expected_punctuation": ",",
+    "before_text": "He knows every cave and most importantly.",
+    "after_text": "He knows every cave and most importantly,"
+  },
+  {
+    "cue": 441,
+    "image": "verification_12strong_0441.png",
+    "expected_punctuation": ",.",
+    "before_text": "You can't fly a Chinook at 20.000 feet.",
+    "after_text": "You can't fly a Chinook at 20,000 feet."
+  },
+  {
+    "cue": 569,
+    "image": "verification_12strong_0569.png",
+    "expected_punctuation": ",.,,",
+    "before_text": "Yeah. what's he like? His\npersonality. Angry, happy, sad?",
+    "after_text": "Yeah, what's he like? His\npersonality. Angry, happy, sad?"
+  },
+  {
+    "cue": 703,
+    "image": "verification_12strong_0703.png",
+    "expected_punctuation": ",,,,,,.",
+    "before_text": "All right, Diller, Coffers, Michaels.\nBennett. Jackson, you're with me.",
+    "after_text": "All right, Diller, Coffers, Michaels,\nBennett, Jackson, you're with me."
+  },
+  {
+    "cue": 1229,
+    "image": "verification_12strong_1229.png",
+    "expected_punctuation": ".",
+    "before_text": "\"Motherfucker.\"",
+    "after_text": "\"Motherfucker.\""
+  },
+  {
+    "cue": 1253,
+    "image": "verification_12strong_1253.png",
+    "expected_punctuation": ".",
+    "before_text": "JACKSON: It's from SecDef.",
+    "after_text": "JACKSON: It's from SecDef."
+  },
+  {
+    "cue": 1444,
+    "image": "verification_12strong_1444.png",
+    "expected_punctuation": ",..",
+    "before_text": "NELSON ON RADIO: Spencer, this\nis Alpha. We're in position.",
+    "after_text": "NELSON ON RADIO: Spencer, this\nis Alpha. We're in position."
+  },
+  {
+    "cue": 1646,
+    "image": "verification_12strong_1646.png",
+    "expected_punctuation": "",
+    "before_text": "We have to get to Dostum\nfirst! Head to Mazar!",
+    "after_text": "We have to get to Dostum\nfirst! Head to Mazar!"
+  },
+  {
+    "id": "bells_src3_520954",
+    "image": "bells_520954.png",
+    "expected_punctuation": ",.",
+    "before_text": "La peque\u00f1a Annie Allegra dice:\n\"\u00a1Otra vez, pap\u00e1! \u00a1Otra vez!\"",
+    "after_text": "La peque\u00f1a Annie Allegra dice:\n\"\u00a1Otra vez, pap\u00e1! \u00a1Otra vez!\"",
+    "verify": false,
+    "note": "detector expected count/order differs from legacy SRT"
+  },
+  {
+    "id": "castlesky_src3_31920",
+    "image": "castlesky_31920.png",
+    "expected_punctuation": "",
+    "before_text": "What's going on?",
+    "after_text": "What's going on?",
+    "verify": true
+  },
+  {
+    "id": "castlesky_src3_4480440",
+    "image": "castlesky_4480440.png",
+    "expected_punctuation": ".",
+    "before_text": "<i>- I don't want to go to Laputa.</i>\n<i>- You don't want to go?</i>",
+    "after_text": "<i>- I don't want to go to Laputa.</i>\n<i>- You don't want to go?</i>",
+    "verify": true
+  },
+  {
+    "id": "castlesky_src4_2473240",
+    "image": "castlesky_2473240.png",
+    "expected_punctuation": ",.",
+    "before_text": "Had he not fallen from the sky, no\none would have believed in Laputa.",
+    "after_text": "Had he not fallen from the sky, no\none would have believed in Laputa.",
+    "verify": true
+  },
+  {
+    "id": "castlesky_src4_4312240",
+    "image": "castlesky_4312240.png",
+    "expected_punctuation": "...",
+    "before_text": "Happy to obli...",
+    "after_text": "Happy to obli...",
+    "verify": true
+  },
+  {
+    "id": "equalizer_src10_2607360",
+    "image": "equalizer_2607360.png",
+    "expected_punctuation": ".",
+    "before_text": "Mark\u0117 \u201eFord\u201c.",
+    "after_text": "Mark\u0117 \u201eFord\u201c.",
+    "verify": true
+  },
+  {
+    "id": "equalizer_src10_3220600",
+    "image": "equalizer_3220600.png",
+    "expected_punctuation": "...",
+    "before_text": "<i>Tokie dalykai...</i>",
+    "after_text": "<i>Tokie dalykai...</i>",
+    "verify": true
+  },
+  {
+    "id": "equalizer_src11_1315920",
+    "image": "equalizer_1315920.png",
+    "expected_punctuation": "",
+    "before_text": "Hva er det? Frukt? N\u00f8tter? Krydder?",
+    "after_text": "Hva er det? Frukt? N\u00f8tter? Krydder?",
+    "verify": true
+  },
+  {
+    "id": "equalizer_src8_3920280",
+    "image": "equalizer_3920280.png",
+    "expected_punctuation": ".",
+    "before_text": "Palaa <i>heti.</i>",
+    "after_text": "Palaa <i>heti.</i>",
+    "verify": true
+  },
+  {
+    "id": "equalizer_src9_792320",
+    "image": "equalizer_792320.png",
+    "expected_punctuation": ".",
+    "before_text": "<i>J\u0101,</i>",
+    "after_text": "<i>J\u0101.</i>",
+    "verify": true
+  },
+  {
+    "id": "jesus_src6_114014",
+    "image": "jesus_114014.png",
+    "expected_punctuation": "",
+    "before_text": "Is that what this is to you? Family?",
+    "after_text": "Is that what this is to you? Family?",
+    "verify": true
+  },
+  {
+    "id": "lotr_rook_src2_5925600",
+    "image": "lotr_rook_5925600.png",
+    "expected_punctuation": "....",
+    "before_text": "<i>Soon you'll be...</i>",
+    "after_text": "<i>Soon you'll be...</i>",
+    "verify": false,
+    "note": "detector expected count/order differs from legacy SRT"
+  },
+  {
+    "id": "pacificrim_src12_846840",
+    "image": "pacificrim_846840.png",
+    "expected_punctuation": ",.",
+    "before_text": "<i>Hej, Jake.</i>",
+    "after_text": "<i>Hej, Jake.</i>",
+    "verify": true
+  },
+  {
+    "id": "pacificrim_src8_4817800",
+    "image": "pacificrim_4817800.png",
+    "expected_punctuation": ",,,,,,,",
+    "before_text": "Let's go, all right, go,\ngo, go! Go, baby, go, baby!",
+    "after_text": "Let's go, all right, go,\ngo, go! Go, baby, go, baby!",
+    "verify": true
+  },
+  {
+    "id": "sherlock_src4_1934760",
+    "image": "sherlock_1934760.png",
+    "expected_punctuation": ".....",
+    "before_text": "- Tell me that that wasn't.....\n- That wasn't.",
+    "after_text": "- Tell me that that wasn't.....\n- That wasn't.",
+    "verify": false,
+    "note": "detector expected count/order differs from legacy SRT"
+  }
+]

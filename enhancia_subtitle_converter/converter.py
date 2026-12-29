@@ -33,6 +33,13 @@ from .text_cleanup import (
     format_subtitle_text,
     validate_subtitle_text,
 )
+from .verification import (
+    REVIEW_PROMPT,
+    load_offline_lexicon,
+    offline_anomaly_flags,
+    structured_consensus_flags,
+    verify_flagged_cue,
+)
 from .utils import (
     publish_file,
     read_json,
@@ -1469,6 +1476,10 @@ def _finalize_cue(
     options: JobOptions,
     nocr_by_start: dict,
     rapid_by_start: dict,
+    *,
+    image_png: bytes | None = None,
+    lexicon: frozenset[str] | None = None,
+    reread=None,
 ) -> dict:
     text = text or ""
     issues = list(issues or [])
@@ -1482,6 +1493,29 @@ def _finalize_cue(
         if not options.no_consensus and rapid_by_start and nocr_by_start:
             _repair_from_consensus([cue], rapid_by_start, nocr_by_start, iso)
             cue["issues"] = list(validate_subtitle_text(cue["text"], lang=iso))
+        if not options.no_consensus and not cue["issues"]:
+            rapid_lines = rapid_by_start.get(start)
+            flags = structured_consensus_flags(
+                cue["text"], rapid_lines, nocr_lines, iso
+            )
+            flags.extend(
+                offline_anomaly_flags(cue["text"], lexicon=lexicon, lang=iso)
+            )
+            if flags:
+                verified, review = verify_flagged_cue(
+                    cue["text"],
+                    flags,
+                    image_png=image_png,
+                    lexicon=lexicon,
+                    reread=reread,
+                    lang=iso,
+                )
+                if verified != cue["text"] and not validate_subtitle_text(
+                    verified, lang=iso
+                ):
+                    cue["text"] = verified
+                cue["review"] = review
+                cue["issues"] = list(validate_subtitle_text(cue["text"], lang=iso))
         result = cue
     else:
         result = {"start": start, "end": end, "text": text, "issues": issues}
@@ -1582,6 +1616,7 @@ def run_conversion(
     )
     checkpoint.save()
     prompt_tpl = _read_prompt(config)
+    lexicon = load_offline_lexicon(config.offline_dictionary)
     previous_elapsed = float(checkpoint.data.get("elapsed_seconds", 0.0))
     started = time.monotonic()
     progress_state = {"total_units": 0}
@@ -1690,6 +1725,15 @@ def run_conversion(
             iso = plan["iso"]
             expected = plan["expected"]
             label = f"{slug}/{tid:02d}_{lang}"
+            def reread_image(_png, _iso=iso, _lang=lang):
+                return _ocr_image(
+                    config.model_server_url,
+                    _png,
+                    REVIEW_PROMPT,
+                    _iso,
+                    _lang_name(_lang),
+                    MODEL_NAME,
+                )
             ts = checkpoint.track(tid, lang, iso)
             starts = [start for start, _pos in expected]
             nocr_lines = {int(k): v for k, v in ts["nocr"].items()}
@@ -1804,6 +1848,9 @@ def run_conversion(
                                     options,
                                     nocr_lines,
                                     rapid_lines,
+                                    image_png=image[2],
+                                    lexicon=lexicon,
+                                    reread=reread_image,
                                 )
                                 ts["cues"][str(index)] = cue
                                 _write_srt(srt_path, _track_cues(ts))
@@ -1868,6 +1915,9 @@ def run_conversion(
                             options,
                             nocr_lines,
                             rapid_lines,
+                            image_png=None,
+                            lexicon=lexicon,
+                            reread=None,
                         )
                         ts["cues"][str(index)] = cue
                         _write_srt(srt_path, _track_cues(ts))
@@ -1882,6 +1932,20 @@ def run_conversion(
                     raise RuntimeError(
                         f"{label}: completed {len(ts['cues'])}/{len(expected)} cues"
                     )
+            review_flags = [
+                flag
+                for cue in ts["cues"].values()
+                for flag in cue.get("review", [])
+            ]
+            if review_flags:
+                resolved_count = sum(
+                    1 for flag in review_flags if flag.get("resolved")
+                )
+                _log(
+                    f"[{label}] verification: {len(review_flags)} flag(s), "
+                    f"{resolved_count} resolved, "
+                    f"{len(review_flags) - resolved_count} unresolved"
+                )
             _write_srt(srt_path, _track_cues(ts))
             records.append({"track_id": tid, "lang": lang, "srt": str(srt_path)})
             if stopped():

@@ -88,6 +88,7 @@ variables:
 | `MODEL_PATH`, `MMPROJ_PATH` | Qwen GGUF paths under `tools/models/qwen3-vl-8b/` |
 | `NOCR_DB`, `LATIN_DB`, `RAPIDOCR_DIR` | OCR data/model paths under `tools/` |
 | `PROMPT_FILE`, `MKVMERGE_BIN`, `MKVEXTRACT_BIN` | package prompt, `mkvmerge`, `mkvextract` |
+| `OFFLINE_DICTIONARY` | `/usr/share/dict/american-english` (word list for offline anomaly flags) |
 
 The image downloads the official prebuilt `llama.cpp` CUDA binary for the pinned release tag and
 matching CUDA runtime series, so `docker build` does not compile `llama.cpp`.
@@ -111,6 +112,8 @@ Test coverage includes:
 
 - text cleanup, model adapters, validation and formatting (`tests/test_text_cleanup.py`)
 - italic restoration, consensus repair and fallback helpers (`tests/test_converter.py`)
+- structured punctuation/case consensus, offline anomaly flags, bitmap punctuation
+  verification and focused re-reads (`tests/test_verification.py`)
 - 5,170 harvested real failure cues — 5,166 text cases plus four dense-crop bitmaps — and
   additional bitmap/VobSub fixtures (`tests/test_failure_regressions.py`, fixtures in
   `tests/fixtures/`)
@@ -135,6 +138,7 @@ enhancia_subtitle_converter/
   jobspec.py      job payload/path/option validation
   store.py        SQLite WAL job store, workspace/checkpoint paths
   text_cleanup.py cleanup, formatting and validation stages
+  verification.py punctuation/case consensus, anomaly flags, bitmap checks
 tests/            unittest suites and regression fixtures
 Dockerfile        Runtime image with prebuilt llama.cpp + pinned assets
 .github/workflows/  CI tests/build and release image publishing to GHCR

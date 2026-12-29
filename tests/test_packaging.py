@@ -31,6 +31,8 @@ class PackagingTests(unittest.TestCase):
     def test_dockerfile_uses_prebuilt_llama_binary_and_headless_install(self):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("--no-deps -r /tmp/requirements.txt", dockerfile)
+        self.assertIn("wamerican", dockerfile)
+        self.assertIn("offline_dictionary", dockerfile)
         self.assertNotIn("--upgrade pip", dockerfile)
         self.assertNotIn('LD_LIBRARY_PATH="/app/tools/llama.cpp"', dockerfile)
         self.assertIn("libfontconfig1", dockerfile)

@@ -153,10 +153,18 @@ A thin CLI in the image exposes the same operations over the local API — `subm
   language names are used when no name exists.
 - **Accurate text.** OCR output preserves spelling, diacritics, punctuation and italics, with
   normalized line wrapping. Invalid output is rejected and retried, falling back to nOCR when
-  needed.
+  needed. After the main OCR pass, a verification pass compares punctuation/casing across the
+  secondary engines (flags only), runs offline anomaly checks for punctuation/case and
+  dictionary-unknown lowercase words, and verifies flagged cues against the source bitmaps:
+  punctuation is checked geometrically and ambiguous word/case flags get a focused re-read.
+  Ambiguous flags are left unchanged and recorded on the cue as resolved/unresolved review
+  metadata. Offline dictionary checks apply to English cues; other scripts still get the
+  punctuation/case checks.
 - **Safe automatic repairs.** Consensus spelling changes apply only when RapidOCR and nOCR agree
   and pass guards for diacritics, `I`/`l`, `O`/`0`, spacing, and Icelandic `þ`/`ð`. Ambiguous
-  `þ`/`ð` lookalikes are never guessed.
+  `þ`/`ð` lookalikes are never guessed. Punctuation changes require bitmap confirmation;
+  casing changes require agreeing secondary engines; focused word re-reads are accepted only when
+  the new token is in the offline lexicon and the rest of the cue is unchanged.
 - **Bitmap orientation is fixed.** `0` is ink and `255` is background; dense crops are never
   inverted by pixel majority. Small cues are 2× nearest-neighbour upscaled before OCR.
 - **Regression gate.** These test suites must pass before release:

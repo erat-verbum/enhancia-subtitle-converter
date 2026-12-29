@@ -38,6 +38,7 @@ RUN apt-get update \
         libicu74 \
         libssl3t64 \
         zlib1g \
+        wamerican \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/venv
@@ -92,7 +93,7 @@ RUN mkdir -p \
     && echo /app/tools/llama.cpp > /etc/ld.so.conf.d/llama.conf \
     && ldconfig
 
-RUN /opt/venv/bin/python -c "import ctypes, subprocess; import cv2, numpy, pgsrip, rapidocr; from enhancia_subtitle_converter.config import Config; c = Config(); required = [c.model_path, c.mmproj_path, c.llama_server_bin, c.seconv_bin, c.nocr_db, c.latin_db, c.pgsrip_bin, c.prompt_file]; assert all(p.is_file() for p in required), required; assert c.rapidocr_dir.is_dir() and list(c.rapidocr_dir.glob('*.onnx')), c.rapidocr_dir; ctypes.CDLL(str(c.seconv_bin.parent / 'libSkiaSharp.so')); ctypes.CDLL(str(c.seconv_bin.parent / 'libHarfBuzzSharp.so')); subprocess.run([str(c.llama_server_bin), '--version'], check=True, stdout=subprocess.DEVNULL)"
+RUN /opt/venv/bin/python -c "import ctypes, subprocess; import cv2, numpy, pgsrip, rapidocr; from enhancia_subtitle_converter.config import Config; c = Config(); required = [c.model_path, c.mmproj_path, c.llama_server_bin, c.seconv_bin, c.nocr_db, c.latin_db, c.pgsrip_bin, c.prompt_file, c.offline_dictionary]; assert all(p.is_file() for p in required), required; assert c.rapidocr_dir.is_dir() and list(c.rapidocr_dir.glob('*.onnx')), c.rapidocr_dir; ctypes.CDLL(str(c.seconv_bin.parent / 'libSkiaSharp.so')); ctypes.CDLL(str(c.seconv_bin.parent / 'libHarfBuzzSharp.so')); subprocess.run([str(c.llama_server_bin), '--version'], check=True, stdout=subprocess.DEVNULL)"
 
 VOLUME ["/state"]
 EXPOSE 8080

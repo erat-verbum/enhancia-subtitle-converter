@@ -99,6 +99,11 @@ class Config:
     prompt_file: Path = field(
         default_factory=lambda: _env_path("PROMPT_FILE", DEFAULT_PROMPT_FILE)
     )
+    offline_dictionary: Path = field(
+        default_factory=lambda: _env_path(
+            "OFFLINE_DICTIONARY", "/usr/share/dict/american-english"
+        )
+    )
     mkvmerge_bin: str = field(
         default_factory=lambda: os.getenv("MKVMERGE_BIN", "mkvmerge")
     )
